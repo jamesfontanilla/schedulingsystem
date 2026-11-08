@@ -12,6 +12,7 @@ from tkinter import ttk
 from unittest.mock import Mock, patch
 
 from scheduling_system.database import Database
+from scheduling_system.models import Department
 from scheduling_system.ui import SchedulingApp
 
 
@@ -56,10 +57,10 @@ class RoomUITests(unittest.TestCase):
             self.app = SchedulingApp(self.root)
 
     def room_widgets(self) -> tuple[ttk.Combobox, tk.Listbox]:
-        column = self.app.board.winfo_children()[4]
-        combo = next(child for child in column.winfo_children()[0].winfo_children()
+        frame, content = self.app.cards["room"]
+        combo = next(child for child in frame.winfo_children()[0].winfo_children()
                      if isinstance(child, ttk.Combobox))
-        listing = next(child for child in column.winfo_children()[2].winfo_children()
+        listing = next(child for child in content.winfo_children()
                        if isinstance(child, tk.Listbox))
         return combo, listing
 
@@ -82,25 +83,90 @@ class RoomUITests(unittest.TestCase):
                 yield from descend(child)
         return list(descend(self.app.root))
 
-    def test_board_horizontal_scrollbar_stays_visible_and_moves_view(self) -> None:
+    def test_sidebar_navigation_switches_sections_without_horizontal_scrolling(self) -> None:
         self.root.attributes("-fullscreen", False)
         self.root.state("normal")
-        self.root.geometry("1000x760")
+        self.root.geometry("1280x760")
         self.root.deiconify()
         self.root.update()
-        scrollbar = self.app.board_hscroll
-        self.assertEqual(str(scrollbar.cget("orient")), "horizontal")
-        self.assertEqual(scrollbar.grid_info()["row"], 1)
-        self.assertTrue(scrollbar.winfo_ismapped())
-        self.assertLess(self.app.board_canvas.xview()[1], 1.0)
-        self.root.tk.call(scrollbar.cget("command"), "moveto", 1.0)
-        self.root.update_idletasks()
-        self.assertGreater(self.app.board_canvas.xview()[0], 0.0)
-        self.assertAlmostEqual(self.app.board_canvas.xview()[1], 1.0, places=2)
-        self.assertEqual(scrollbar.get(), self.app.board_canvas.xview())
+        self.assertFalse(hasattr(self.app, "board_hscroll"))
+        self.assertEqual(len(self.app.nav_buttons), 4)
+        self.assertEqual(self.app.active_section, "people")
+        people, schedule, resources, data = (
+            self.app.section_frames[key] for key, _label in self.app.SECTIONS
+        )
+
+        self.assertTrue(self.app.cards["department"][0].winfo_ismapped())
+        self.assertTrue(self.app.cards["professor"][0].winfo_ismapped())
+        self.assertFalse(self.app.cards["day"][0].winfo_ismapped())
+        self.assertFalse(self.app.cards["room"][0].winfo_ismapped())
+        self.assertFalse(data.winfo_ismapped())
+
+        self.app._show_section("schedule")
+        self.root.update()
+        self.assertTrue(self.app.cards["day"][0].winfo_ismapped())
+        self.assertTrue(self.app.cards["time"][0].winfo_ismapped())
+        self.assertFalse(self.app.cards["professor"][0].winfo_ismapped())
+
+        self.app._show_section("resources")
+        self.root.update()
+        for key in ("room", "subject", "subject_type"):
+            self.assertTrue(self.app.cards[key][0].winfo_ismapped())
+            self.assertLessEqual(
+                self.app.cards[key][0].winfo_rootx() + self.app.cards[key][0].winfo_width(),
+                self.root.winfo_rootx() + self.root.winfo_width(),
+            )
+
+        self.app._show_section("data")
+        self.root.update()
+        self.assertTrue(self.app.cards["data"][0].winfo_ismapped())
+        button_texts = [button.cget("text") for button in self._all_buttons()]
+        self.assertIn("IMPORT SUBJECT", button_texts)
+        self.assertIn("EXPORT CURRICULUM", button_texts)
+        self.assertIn("+  Department", button_texts)
+        self.assertIn("+  Room", button_texts)
+        # Every section stays inside the viewport at the supported minimum width.
         self.root.geometry("900x600")
         self.root.update()
-        self.assertTrue(scrollbar.winfo_ismapped())
+        panel = self.app.content_panel
+        self.assertLessEqual(
+            panel.winfo_rootx() + panel.winfo_width(),
+            self.root.winfo_rootx() + self.root.winfo_width(),
+        )
+
+    def test_subject_curriculum_lists_remain_visible_in_resources_section(self) -> None:
+        self.db.add_department(Department("COE", "Engineering"))
+        self.db.add_program("COE", "BS CpE")
+        self.db.replace_curriculum(
+            "BS CpE", "COE",
+            {"1st Year": {
+                "1st Sem": ["CPE101 - Introduction"],
+                "2nd Sem": ["CPE102 - Programming"],
+            }},
+        )
+        self.app.departments = self.db.load_departments()
+        self.app.selected_department.set("COE")
+        self.app.selected_program.set("BS CpE")
+        self.app.selected_year.set("1st Year")
+        self.root.attributes("-fullscreen", False)
+        self.root.geometry("900x600")
+        self.root.deiconify()
+        self.app._refresh_board()
+        self.app._show_section("resources")
+        self.root.update()
+
+        subject_content = self.app.cards["subject"][1]
+        semester_lists = [
+            child
+            for section in subject_content.winfo_children()
+            for child in section.winfo_children()
+            if isinstance(child, tk.Listbox)
+        ]
+        self.assertEqual(len(semester_lists), 2)
+        self.assertEqual(semester_lists[0].get(0, "end"), ("CPE101 - Introduction",))
+        self.assertEqual(semester_lists[1].get(0, "end"), ("CPE102 - Programming",))
+        self.assertTrue(all(listing.winfo_ismapped() for listing in semester_lists))
+        self.assertTrue(all(listing.winfo_height() >= 40 for listing in semester_lists))
 
     def test_window_starts_maximized(self) -> None:
         self.skipTest("superseded by fullscreen startup test")

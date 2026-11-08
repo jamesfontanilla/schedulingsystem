@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20261108T105019443Z-6948-ace3ccc859ba",
+  "runId": "20261108T105019443Z-6948-ace3ccc859ba",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "scanner_failed",
+        "stage": "scan",
+        "target": "admin2/admin2_app/professor_pdf.py",
+        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      },
+      {
+        "code": "scanner_failed",
+        "stage": "scan",
+        "target": "admin2/admin2_app/ui.py",
+        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      },
+      {
+        "code": "scanner_failed",
+        "stage": "scan",
+        "target": "admin2/test_admin2.py",
+        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "scan",
+        "target": "admin2/admin2_app/professor_pdf.py",
+        "detail": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "scan",
+        "target": "admin2/admin2_app/ui.py",
+        "detail": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "scan",
+        "target": "admin2/test_admin2.py",
+        "detail": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "4dbf2141659d65d3ed4a13a63961902d0c1e2e7e",
+  "diffHash": "1c53e8d1734b0bd71243d6bc9b57a1946c4ef34ac47ea84a6aab582e7a9a775b",
+  "rulesVersion": "unavailable",
+  "sessionHash": "b516f9322125d226e1f860c1a83d9c03b628c44342991cb92d648effee142b54",
+  "reportRef": ".mimosa/reports/task-review-sess_58c46e4e-229c-4128-801d-2f9e20312ff2-20261108T105019443Z-6948-ace3ccc859ba.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-11-08T10:50:20.792Z"
+}

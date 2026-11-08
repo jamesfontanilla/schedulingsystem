@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from tkinter import ttk
 from unittest.mock import patch
 
+from admin2_app.professor_pdf import professor_pdf_filename, sorted_professor_rows
 from admin2_app.ui import Admin2App
 from scheduling_system.database import Database as RealDatabase
 from scheduling_system.models import Department, Professor, Schedule
@@ -103,8 +104,10 @@ class Admin2Tests(unittest.TestCase):
         self.app.show_notice = self._original_notice
 
     def _nav_buttons(self) -> list[ttk.Button]:
-        card = self.app.root.winfo_children()[0].winfo_children()[0]
-        return [child for child in card.winfo_children() if isinstance(child, ttk.Button)]
+        return self.app.set_buttons + [
+            button for button in self._descend(self.app.header_primary)
+            if isinstance(button, ttk.Button) and button.cget("text") in ("IMPORT SCHED", "⚙  Settings")
+        ]
 
     @staticmethod
     def _descend(widget) -> list:
@@ -139,38 +142,40 @@ class Admin2Tests(unittest.TestCase):
             "IMPORT SCHED", "⚙  Settings",
         ])
 
-    def test_schedule_scrollbars_move_view_and_survive_theme_change(self) -> None:
+    def test_schedule_table_adapts_without_horizontal_scrolling(self) -> None:
         self._restore_notice()
         self.root.attributes("-fullscreen", False)
         self.root.state("normal")
-        self.root.geometry("1000x760")
+        self.root.geometry("1280x760")
         self.root.deiconify()
         self.root.update()
-        horizontal = self.app.schedule_hscroll
-        vertical = self.app.schedule_vscroll
-        self.assertEqual(str(horizontal.cget("orient")), "horizontal")
-        self.assertEqual(str(vertical.cget("orient")), "vertical")
-        self.assertEqual(horizontal.grid_info()["row"], 1)
-        self.assertTrue(horizontal.winfo_ismapped())
-        self.assertTrue(vertical.winfo_ismapped())
-        self.assertLess(self.app.schedule_tree.xview()[1], 1.0)
-        self.root.tk.call(horizontal.cget("command"), "moveto", 1.0)
-        self.root.update_idletasks()
-        self.assertGreater(self.app.schedule_tree.xview()[0], 0.0)
-        self.assertAlmostEqual(self.app.schedule_tree.xview()[1], 1.0, places=2)
-        self.assertEqual(horizontal.get(), self.app.schedule_tree.xview())
+        self.app._apply_responsive_layout(force=True)
+        self.assertEqual(self.app._layout_mode, "wide")
+        self.assertEqual(len(self.app.schedule_tree.cget("columns")), 8)
+        self.assertFalse(hasattr(self.app, "schedule_hscroll"))
+        self.assertTrue(self.app.schedule_vscroll.winfo_exists())
         for column in self.app.schedule_tree.cget("columns"):
-            self.assertFalse(self.app.schedule_tree.column(column, "stretch"))
+            self.assertTrue(self.app.schedule_tree.column(column, "stretch"))
+
+        self.root.geometry("900x600")
+        self.root.update()
+        self.app._apply_responsive_layout(force=True)
+        self.assertEqual(self.app._layout_mode, "compact")
+        self.assertEqual(
+            tuple(self.app.schedule_tree.cget("columns")),
+            ("when", "program_year", "subject_type", "professor_room"),
+        )
+        self.assertEqual(int(self.app.preview_card.grid_info()["row"]), 0)
+        self.assertEqual(int(self.app.list_card.grid_info()["row"]), 1)
+        self.assertTrue(self.app.schedule_vscroll.winfo_exists())
+        for button in self.app.set_buttons:
+            self.assertEqual(button.grid_info()["sticky"], "ew")
+
         self.app._apply_theme("dark")
         self.root.update()
-        self.assertTrue(self.app.schedule_hscroll.winfo_ismapped())
-        self.root.tk.call(self.app.schedule_hscroll.cget("command"), "moveto", 1.0)
-        self.root.update_idletasks()
-        self.assertGreater(self.app.schedule_tree.xview()[0], 0.0)
-        self.root.geometry("1100x800")
-        self.root.update()
-        self.assertTrue(self.app.schedule_hscroll.winfo_ismapped())
-        self.assertTrue(self.app.schedule_vscroll.winfo_ismapped())
+        self.app._apply_responsive_layout(force=True)
+        self.assertEqual(self.app._layout_mode, "compact")
+        self.assertTrue(self.app.schedule_vscroll.winfo_exists())
 
     def test_window_starts_fullscreen_with_window_controls(self) -> None:
         self._restore_notice()
@@ -400,13 +405,15 @@ class Admin2Tests(unittest.TestCase):
         self.app.filters["day"].set("Monday")
         self.app._refresh_schedule_list()
         self.assertEqual(len(tree.get_children()), 1)
-        self.assertIn("CS101", tree.item(tree.get_children()[0])["values"][4])
+        values = tree.item(tree.get_children()[0])["values"]
+        self.assertIn("CS101", " ".join(map(str, values)))
 
         self.app.clear_filters()
         self.app.filters["time"].set("PM")
         self.app._refresh_schedule_list()
         self.assertEqual(len(tree.get_children()), 1)
-        self.assertIn("EE100", tree.item(tree.get_children()[0])["values"][4])
+        values = tree.item(tree.get_children()[0])["values"]
+        self.assertIn("EE100", " ".join(map(str, values)))
 
         self.app.clear_filters()
         self.app.filters["program"].set("BS CpE")
@@ -601,7 +608,7 @@ class Admin2Tests(unittest.TestCase):
         export_path = Path(self.directory.name) / "export.html"
         with patch("admin2_app.ui.filedialog.asksaveasfilename", return_value=str(export_path)), \
              patch("admin2_app.ui.webbrowser.open") as opened:
-            self.app.export_schedule()
+            self.app._export_full_html()
         opened.assert_called_once()
         content = export_path.read_text(encoding="utf-8")
         self.assertIn("7:00 AM - 8:00 AM", content)
@@ -617,10 +624,105 @@ class Admin2Tests(unittest.TestCase):
         export_path = Path(self.directory.name) / "filtered.html"
         with patch("admin2_app.ui.filedialog.asksaveasfilename", return_value=str(export_path)), \
              patch("admin2_app.ui.webbrowser.open"):
-            self.app.export_schedule()
+            self.app._export_full_html()
         content = export_path.read_text(encoding="utf-8")
         self.assertIn("EE100", content)
         self.assertNotIn("CS101", content)
+
+    def _professor_modal_listing(self) -> tuple[tk.Toplevel, tk.Listbox]:
+        self.app.export_schedule()
+        dialog = self._modal()
+        listing = next(child for child in dialog.winfo_children()[0].winfo_children()
+                       if isinstance(child, tk.Listbox))
+        return dialog, listing
+
+    def test_export_opens_professor_modal_with_counts(self) -> None:
+        self._seed_two_schedules()
+        dialog, listing = self._professor_modal_listing()
+        try:
+            self.assertEqual(list(listing.get(0, "end")),
+                             ["Jane Doe  —  2 classes"])
+            buttons = {b.cget("text") for b in self._descend(dialog)
+                       if isinstance(b, ttk.Button)}
+            self.assertIn("Export PDF", buttons)
+            self.assertIn("⭳  All schedules (HTML)", buttons)
+            self.assertIn("Cancel", buttons)
+        finally:
+            dialog.destroy()
+
+    def test_export_modal_search_filters_professors(self) -> None:
+        self._seed_two_schedules()
+        dialog, listing = self._professor_modal_listing()
+        try:
+            entry = next(child for child in dialog.winfo_children()[0].winfo_children()
+                         if isinstance(child, ttk.Entry))
+            entry.insert(0, "zzz")
+            entry.update()
+            self.assertEqual(list(listing.get(0, "end")), [])
+            entry.delete(0, "end")
+            entry.insert(0, "jane")
+            entry.update()
+            self.assertEqual(list(listing.get(0, "end")),
+                             ["Jane Doe  —  2 classes"])
+        finally:
+            dialog.destroy()
+
+    def test_export_professor_pdf_writes_tabulated_pdf(self) -> None:
+        self._seed_two_schedules()
+        dialog, listing = self._professor_modal_listing()
+        listing.selection_set(0)
+        export_path = Path(self.directory.name) / "Professor_Schedule_Jane_Doe.pdf"
+        pdf_button = next(b for b in self._descend(dialog)
+                          if isinstance(b, ttk.Button) and b.cget("text") == "Export PDF")
+        with patch("admin2_app.ui.filedialog.asksaveasfilename", return_value=str(export_path)), \
+             patch("admin2_app.ui.webbrowser.open") as opened:
+            pdf_button.invoke()
+        opened.assert_called_once()
+        self.assertTrue(export_path.exists())
+        self.assertTrue(export_path.read_bytes().startswith(b"%PDF-"))
+        self.assertTrue(any("Exported 2 classes for Jane Doe" in entry
+                            for entry in self.app.logs))
+
+    def test_export_professor_requires_selection(self) -> None:
+        self._seed_two_schedules()
+        dialog, listing = self._professor_modal_listing()
+        try:
+            pdf_button = next(b for b in self._descend(dialog)
+                              if isinstance(b, ttk.Button) and b.cget("text") == "Export PDF")
+            pdf_button.invoke()
+            self.assertEqual(self.notices, ["Select a professor first"])
+        finally:
+            dialog.destroy()
+
+    def test_export_professor_with_no_schedules_shows_notice(self) -> None:
+        self.db.add_professor(Professor("Idle Prof", "COE", [("COE", "BS CpE")]))
+        self._seed_two_schedules()
+        dialog, listing = self._professor_modal_listing()
+        try:
+            self.assertIn("Idle Prof  —  0 classes", list(listing.get(0, "end")))
+        finally:
+            dialog.destroy()
+
+    def test_professor_pdf_rows_sorted_by_day_and_time(self) -> None:
+        schedules = [
+            Schedule(department="COE", program="BS ECE",
+                     subject="EE100 - Circuits", subject_type="Laboratory",
+                     professor="Jane Doe", day="Tuesday",
+                     start_minutes=840, end_minutes=900, room="IL-405"),
+            Schedule(department="COE", program="BS CpE",
+                     subject="CS101 - Programming 1", subject_type="Lecture",
+                     professor="Jane Doe", day="Monday",
+                     start_minutes=780, end_minutes=840, room="IL-401"),
+            Schedule(department="COE", program="BS CpE",
+                     subject="CS101 - Programming 1 Lab", subject_type="Laboratory",
+                     professor="Jane Doe", day="Monday",
+                     start_minutes=420, end_minutes=480, room="IL-401"),
+        ]
+        rows = sorted_professor_rows(schedules, "Jane Doe")
+        self.assertEqual([(r.day, r.start_minutes) for r in rows],
+                         [("Monday", 420), ("Monday", 780), ("Tuesday", 840)])
+        self.assertEqual(professor_pdf_filename("Jane Doe / Jr."),
+                         "Professor_Schedule_Jane_Doe_Jr.pdf")
 
     # ------------------------------------------------------------- settings/theme/db
 
@@ -642,7 +744,7 @@ class Admin2Tests(unittest.TestCase):
         self._seed_two_schedules()
         self.app._apply_theme("dark")
         self.assertEqual(self.db.get_setting("theme"), "dark")
-        self.assertEqual(self.root.cget("background"), "#1f1e1d")
+        self.assertEqual(self.root.cget("background"), "#0f172a")
         self.assertEqual(len(self.app.schedule_tree.get_children()), 2)
         self.assertTrue(any("Theme changed to dark" in entry for entry in self.app.logs))
 

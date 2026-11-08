@@ -12,7 +12,7 @@ from tkinter import ttk
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
-from scheduling_system.curriculum import read_xlsx
+from scheduling_system.curriculum import read_xlsx, write_xlsx
 from scheduling_system.database import Database
 from scheduling_system.models import Department, Professor
 from scheduling_system.ui import SchedulingApp
@@ -125,6 +125,38 @@ class ImportValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_xlsx(self.path)
 
+    def test_exported_workbook_round_trips_through_importer(self) -> None:
+        curriculum = {
+            "1st Year": {
+                "1st Sem": ["CS101 - Programming 1", "MATH 1 - Algebra"],
+                "2nd Sem": ["CS102 - Programming 2"],
+            },
+            "2nd Year": {"1st Sem": [], "2nd Sem": ["NET201 - Networks"]},
+            "3rd Year": {"1st Sem": [], "2nd Sem": []},
+            "4th Year": {"1st Sem": [], "2nd Sem": []},
+        }
+        write_xlsx(self.path, curriculum)
+        self.assertEqual(read_xlsx(self.path), curriculum)
+
+    def test_export_requires_program_with_curriculum(self) -> None:
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as error:
+            self.skipTest(f"Tk display unavailable: {error}")
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+        db = Database(Path(":memory:"))
+        self.addCleanup(db.close)
+        with patch("scheduling_system.ui.Database", return_value=db):
+            app = SchedulingApp(self.root)
+        notices = []
+        app.show_notice = notices.append
+        app.export_curriculum()
+        self.assertEqual(
+            notices,
+            ["Select a department and program with a curriculum to export"],
+        )
+
 
 class DialogFlowTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -219,6 +251,58 @@ class BugFixRegressionTests(unittest.TestCase):
         with patch("scheduling_system.ui.Database", return_value=self.db):
             self.app = SchedulingApp(self.root)
 
+    def test_department_and_program_autoselect_on_startup(self) -> None:
+        self.assertEqual(self.app.selected_department.get(), "COE")
+        self.assertEqual(self.app.selected_program.get(), "BS CpE")
+        self.assertEqual(
+            self.app.curriculum["1st Year"]["1st Sem"], ["CS101 - Programming 1"],
+        )
+        self.assertEqual(self.app.dept_program_label.cget("text"), "COE | BS CpE")
+        self.assertEqual(self.app.department_list.get(0, "end"), ("COE - Engineering",))
+        self.assertEqual(self.app.department_list.curselection(), (0,))
+        self.assertEqual(self.app.program_list.get(0, "end"), ("BS CpE",))
+        self.assertEqual(self.app.program_list.curselection(), (0,))
+
+    def test_a_z_filter_narrows_departments_and_programs(self) -> None:
+        self.db.add_program("COE", "BS ECE")
+        self.app.departments = self.db.load_departments()
+        self.app.selected_department.set("COE")
+        self.app._refresh_board()
+        self.assertEqual(self.app.program_list.get(0, "end"), ("BS CpE", "BS ECE"))
+
+        self.app.program_filter.set("cpe")
+        self.assertEqual(self.app.program_list.get(0, "end"), ("BS CpE",))
+        self.app.program_filter.set("")
+        self.assertEqual(self.app.program_list.get(0, "end"), ("BS CpE", "BS ECE"))
+
+        self.db.add_department(Department("CCS", "Computing"))
+        self.app.departments = self.db.load_departments()
+        self.app._refresh_board()
+        self.app.program_filter.set("ccs")
+        self.assertEqual(self.app.department_list.get(0, "end"), ("CCS - Computing",))
+        self.app.program_filter.set("")
+        self.assertEqual(
+            self.app.department_list.get(0, "end"),
+            ("CCS - Computing", "COE - Engineering"),
+        )
+
+    def test_department_list_click_switches_department(self) -> None:
+        self.db.add_department(Department("CCS", "Computing"))
+        self.db.add_program("CCS", "BS IS")
+        self.app.departments = self.db.load_departments()
+        self.app._refresh_board()
+        self.assertEqual(self.app.selected_department.get(), "COE")
+
+        codes = self.app.department_list.get(0, "end")
+        self.app.department_list.selection_clear(0, "end")
+        self.app.department_list.selection_set(
+            next(i for i, text in enumerate(codes) if text.startswith("CCS")))
+        self.app._department_list_selected()
+        self.root.update()
+        self.assertEqual(self.app.selected_department.get(), "CCS")
+        self.assertEqual(self.app.selected_program.get(), "BS IS")
+        self.assertEqual(self.app.dept_program_label.cget("text"), "CCS | BS IS")
+
     def test_professor_single_click_no_longer_opens_edit_dialog(self) -> None:
         self.app.selected_department.set("COE")
         self.app._refresh_board()
@@ -235,17 +319,48 @@ class BugFixRegressionTests(unittest.TestCase):
         frame = dialog.winfo_children()[0]
         return [child for child in frame.winfo_children() if isinstance(child, ttk.Button)]
 
-    def test_single_program_click_shows_options_modal(self) -> None:
+    def test_program_single_click_selects_without_modal(self) -> None:
         self.app.selected_department.set("COE")
         self.app._refresh_board()
+        self.app.program_list.selection_clear(0, "end")
         self.app.program_list.selection_set(0)
-        self.app._program_changed()
+        with patch.object(SchedulingApp, "_open_program_options") as open_options:
+            self.app._program_changed()
+            self.root.update()
+        open_options.assert_not_called()
         self.assertEqual(self.app.selected_program.get(), "BS CpE")
         self.assertEqual(
             self.app.curriculum["1st Year"]["1st Sem"], ["CS101 - Programming 1"],
         )
-        buttons = self._modal_buttons()
-        self.assertEqual([b.cget("text") for b in buttons], ["Edit", "Delete", "Cancel"])
+
+    def test_program_double_click_opens_options_modal(self) -> None:
+        self.app.selected_department.set("COE")
+        self.app._refresh_board()
+        self.assertTrue(self.app.program_list.bind("<Double-Button-1>"))
+        self.app.program_list.selection_set(0)
+        with patch("scheduling_system.ui.messagebox.askyesno", return_value=False):
+            self.app._open_program_options()
+            buttons = self._modal_buttons()
+            self.assertEqual(
+                [b.cget("text") for b in buttons], ["Edit", "Delete", "Cancel"],
+            )
+
+    def test_program_click_rebuilds_dependents_but_keeps_list(self) -> None:
+        """A program click must not destroy the program listbox, or the
+        follow-up double-click can never reach the options modal."""
+        self.db.add_program("COE", "BS ECE")
+        self.app.departments = self.db.load_departments()
+        self.app._refresh_board()
+        program_list = self.app.program_list
+        entries = list(self.app.program_list.get(0, "end"))
+        self.app.program_list.selection_clear(0, "end")
+        self.app.program_list.selection_set(entries.index("BS ECE"))
+        self.app._program_changed()
+        self.root.update()
+        self.assertIs(self.app.program_list, program_list)
+        self.assertTrue(program_list.winfo_exists())
+        self.assertEqual(self.app.selected_program.get(), "BS ECE")
+        self.assertEqual(self.app.dept_program_label.cget("text"), "COE | BS ECE")
 
     def test_professor_options_modal_offers_edit_and_delete(self) -> None:
         self.app.selected_department.set("COE")
@@ -289,6 +404,25 @@ class BugFixRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError) as raised:
                 read_xlsx(path)
         self.assertIn("not a valid Excel workbook", str(raised.exception))
+
+    def test_entity_declared_in_workbook_part_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "entity.xlsx"
+            write_workbook(
+                path,
+                sheet_xml([HEADERS_ROW, shared_cell("A2", 0)]),
+                shared=["HEADER"],
+            )
+            from zipfile import ZipFile
+            with ZipFile(path, "a") as workbook:
+                workbook.writestr(
+                    "xl/workbook.xml",
+                    XML_DECL + '<!DOCTYPE workbook [<!ENTITY laugh "ha">]>'
+                    + f'<workbook xmlns="{MAIN_NS}"><sheets/></workbook>',
+                )
+            with self.assertRaises(ValueError) as raised:
+                read_xlsx(path)
+        self.assertIn("declares entities", str(raised.exception))
 
     def test_corrupt_shared_string_reference_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

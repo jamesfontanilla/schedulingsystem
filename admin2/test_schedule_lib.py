@@ -176,6 +176,18 @@ class ScheduleWorkbookTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             read_schedule_xlsx(self.path)
 
+    def test_entity_declared_in_workbook_part_is_rejected(self) -> None:
+        write_workbook(self.path, sheet_from_shared([HEADER_INDEXES]), SHARED_HEADERS)
+        with ZipFile(self.path, "a") as workbook:
+            workbook.writestr(
+                "xl/workbook.xml",
+                XML_DECL + '<!DOCTYPE workbook [<!ENTITY laugh "ha">]>'
+                + f'<workbook xmlns="{MAIN_NS}"><sheets/></workbook>',
+            )
+        with self.assertRaises(ValueError) as raised:
+            read_schedule_xlsx(self.path)
+        self.assertIn("declares entities", str(raised.exception))
+
 
 class ScheduleDatabaseTests(unittest.TestCase):
     def setUp(self) -> None:

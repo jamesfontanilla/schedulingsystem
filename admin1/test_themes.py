@@ -51,18 +51,17 @@ class ThemeUITests(unittest.TestCase):
     def test_defaults_to_light_theme(self) -> None:
         self.assertEqual(self.app.theme_name, "light")
         self.assertEqual(self.app.COLORS["panel"], "#ffffff")
-        self.assertEqual(self.root.cget("background"), "#f1f5f9")
+        self.assertEqual(self.root.cget("background"), "#f8fafc")
 
     def test_apply_theme_switches_colors_and_persists(self) -> None:
         self.app._apply_theme("dark")
         self.assertEqual(self.app.theme_name, "dark")
-        self.assertEqual(self.app.COLORS["panel"], "#171616")
-        self.assertEqual(self.app.COLORS["button"], "#171616")
-        self.assertEqual(self.app.COLORS["dropdown"], "#292626")
-        self.assertEqual(self.root.cget("background"), "#1f1e1d")
+        self.assertEqual(self.app.COLORS["panel"], "#111827")
+        self.assertEqual(self.app.COLORS["button"], "#1e293b")
+        self.assertEqual(self.app.COLORS["dropdown"], "#172033")
+        self.assertEqual(self.root.cget("background"), "#0f172a")
         self.assertEqual(self.db.get_setting("theme"), "dark")
-        self.assertEqual(self.app.board_canvas.cget("background"), "#292626")
-        self.assertEqual(self.app.notice_label.cget("bg"), "#292626")
+        self.assertEqual(self.app.notice_label.cget("bg"), "#1e1b4b")
 
     def test_readonly_combobox_uses_dropdown_colors(self) -> None:
         from tkinter import ttk
@@ -70,9 +69,9 @@ class ThemeUITests(unittest.TestCase):
         style = ttk.Style(self.root)
         self.app._apply_theme("dark")
         self.assertEqual(
-            style.lookup("TCombobox", "fieldbackground", ["readonly"]), "#292626",
+            style.lookup("TCombobox", "fieldbackground", ["readonly"]), "#172033",
         )
-        self.assertEqual(style.lookup("TCombobox", "foreground", ["readonly"]), "#e8e6e3")
+        self.assertEqual(style.lookup("TCombobox", "foreground", ["readonly"]), "#f8fafc")
         self.app._apply_theme("light")
         self.assertEqual(
             style.lookup("TCombobox", "fieldbackground", ["readonly"]), "#ffffff",
@@ -90,7 +89,7 @@ class ThemeUITests(unittest.TestCase):
         with patch("scheduling_system.ui.Database", return_value=self.db):
             app = SchedulingApp(fresh_root)
         self.assertEqual(app.theme_name, "dark")
-        self.assertEqual(app.COLORS["ink"], "#e8e6e3")
+        self.assertEqual(app.COLORS["ink"], "#f8fafc")
 
     def test_unknown_saved_theme_falls_back_to_light(self) -> None:
         self.db.set_setting("theme", "midnight")

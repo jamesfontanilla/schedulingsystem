@@ -9,57 +9,28 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Callable
 from xml.etree import ElementTree
 
-from scheduling_system.curriculum import read_xlsx
+from scheduling_system.curriculum import read_xlsx, write_xlsx
 from scheduling_system.database import Database
 from scheduling_system.models import Department, Professor
+from scheduling_system.theme import THEMES
 
 
 class SchedulingApp:
     """Manage the scheduling workspace and its editable reference data."""
 
-    THEMES = {
-        "light": {
-            "background": "#f1f5f9",
-            "panel": "#ffffff",
-            "border": "#dbe3ee",
-            "muted": "#64748b",
-            "primary": "#2563eb",
-            "primary_hover": "#1e40af",
-            "primary_dark": "#1e40af",
-            "header": "#eff6ff",
-            "ink": "#0f172a",
-            "danger": "#dc2626",
-            "surface": "#f8fafc",
-            "select_bg": "#dbeafe",
-            "select_fg": "#1d4ed8",
-            "highlight": "#93c5fd",
-            "notice_bg": "#dbeafe",
-            "notice_fg": "#1e3a8a",
-            "accent": "#e0ebff",
-            "button": "#ffffff",
-            "dropdown": "#ffffff",
-        },
-        "dark": {
-            "background": "#1f1e1d",
-            "panel": "#171616",
-            "border": "#383130",
-            "muted": "#a8a29e",
-            "primary": "#3b82f6",
-            "primary_hover": "#1d4ed8",
-            "primary_dark": "#d6d3d1",
-            "header": "#292626",
-            "ink": "#e8e6e3",
-            "danger": "#f87171",
-            "surface": "#292626",
-            "select_bg": "#3f3835",
-            "select_fg": "#f5f3f0",
-            "highlight": "#57504b",
-            "notice_bg": "#292626",
-            "notice_fg": "#e8e6e3",
-            "accent": "#292626",
-            "button": "#171616",
-            "dropdown": "#292626",
-        },
+    THEMES = THEMES
+
+    SECTIONS = (
+        ("people", "Professors & Departments"),
+        ("schedule", "Time & Day"),
+        ("resources", "Rooms & Subjects"),
+        ("data", "Import & Export"),
+    )
+    # Per-section card rows: (minsize, weight) applied in card order.
+    SECTION_ROWS = {
+        "people": ((180, 1), (180, 1)),
+        "schedule": ((180, 1), (240, 1)),
+        "resources": ((140, 2), (200, 3), (110, 1)),
     }
 
     def __init__(self, root: tk.Tk) -> None:
@@ -99,10 +70,18 @@ class SchedulingApp:
         self.selected_subject_type = tk.StringVar()
         self.curriculum: dict[str, dict[str, list[str]]] = {}
         self.notice = tk.StringVar()
-        self.department_combo: ttk.Combobox
+        self.program_filter = tk.StringVar()
+        self.program_filter.trace_add("write", self._on_program_filter_changed)
+        self.dept_program_label: tk.Label
+        self.department_list: tk.Listbox
         self.program_list: tk.Listbox
         self.professor_list: tk.Listbox
         self.notice_after_id: str | None = None
+        self.active_section = "people"
+        self.cards: dict[str, tuple[ttk.Frame, ttk.Frame]] = {}
+        self.section_frames: dict[str, ttk.Frame] = {}
+        self.nav_buttons: dict[str, ttk.Button] = {}
+        self.curriculum_summary: ttk.Label | None = None
 
         self._configure_styles()
         self._build_interface()
@@ -145,6 +124,14 @@ class SchedulingApp:
         style.configure("TButton", padding=(9, 5), font=("Segoe UI", 9),
                         background=self.COLORS["button"], foreground=self.COLORS["ink"])
         style.map("TButton", background=[("active", self.COLORS["accent"])])
+        style.configure("Nav.TButton", padding=(12, 9), font=("Segoe UI", 9, "bold"),
+                        background=self.COLORS["button"], foreground=self.COLORS["muted"],
+                        borderwidth=0, anchor="w")
+        style.map("Nav.TButton", background=[("active", self.COLORS["accent"])])
+        style.configure("Nav.Active.TButton", padding=(12, 9), font=("Segoe UI", 9, "bold"),
+                        background=self.COLORS["select_bg"], foreground=self.COLORS["select_fg"],
+                        borderwidth=0, anchor="w")
+        style.map("Nav.Active.TButton", background=[("active", self.COLORS["select_bg"])])
         style.configure("TCombobox", padding=4, font=("Segoe UI", 9),
                         fieldbackground=self.COLORS["dropdown"], background=self.COLORS["dropdown"],
                         foreground=self.COLORS["ink"])
@@ -176,7 +163,6 @@ class SchedulingApp:
         self.notice_label.configure(
             bg=self.COLORS["notice_bg"], fg=self.COLORS["notice_fg"],
         )
-        self.board_canvas.configure(background=self.COLORS["surface"])
         self._refresh_board()
 
     def open_settings_dialog(self) -> None:
@@ -253,66 +239,93 @@ class SchedulingApp:
             self.show_notice(f"Using existing database in {directory}")
 
     def _build_interface(self) -> None:
-        outer = ttk.Frame(self.root)
-        outer.pack(fill="both", expand=True, padx=12, pady=8)
+        self.outer = ttk.Frame(self.root)
+        self.outer.pack(fill="both", expand=True, padx=12, pady=8)
 
-        action_bar = ttk.Frame(outer, style="Card.TFrame", padding=(16, 10))
-        action_bar.pack(fill="x", pady=(0, 12))
-        ttk.Label(action_bar, text="ADMIN 1", style="ColumnTitle.TLabel").pack(side="left", padx=(4, 18))
-        ttk.Button(action_bar, text="+  Department", style="Action.TButton",
-                   command=self.open_department_dialog).pack(side="left", padx=3)
-        ttk.Button(action_bar, text="+  Program", style="Action.TButton",
-                   command=self.open_program_dialog).pack(side="left", padx=3)
-        ttk.Button(action_bar, text="+  Professor", style="Action.TButton",
-                   command=self.open_professor_dialog).pack(side="left", padx=3)
-        ttk.Button(action_bar, text="+  Room", style="Action.TButton",
-                   command=self.open_room_dialog).pack(side="left", padx=3)
-        ttk.Button(action_bar, text="+  Subject", style="Action.TButton",
-                   command=self.open_subject_dialog).pack(side="left", padx=3)
+        self.header_card = ttk.Frame(self.outer, style="Card.TFrame", padding=(16, 10))
+        self.header_card.pack(fill="x", pady=(0, 12))
+        ttk.Label(self.header_card, text="ADMIN 1", style="ColumnTitle.TLabel").pack(
+            side="left", padx=(4, 12),
+        )
+        ttk.Label(self.header_card, text="Reference Data Workspace",
+                  style="Muted.TLabel").pack(side="left")
 
-        window_controls = ttk.Frame(action_bar, style="Card.TFrame")
-        window_controls.pack(side="right", padx=(0, 2))
+        window_controls = ttk.Frame(self.header_card, style="Card.TFrame")
+        window_controls.pack(side="right", padx=(8, 2))
         ttk.Button(window_controls, text="—", width=3,
                    command=self.root.iconify).pack(side="left", padx=1)
         ttk.Button(window_controls, text="✕", width=3, style="Danger.TButton",
                    command=self._close).pack(side="left", padx=1)
-        ttk.Button(action_bar, text="IMPORT SUBJECT", style="Primary.TButton",
-                   command=self.import_file).pack(side="right", padx=3)
-        ttk.Button(action_bar, text="⚙  Settings", style="Action.TButton",
+        ttk.Button(self.header_card, text="⚙  Settings", style="Action.TButton",
                    command=self.open_settings_dialog).pack(side="right", padx=3)
 
         self.notice_label = tk.Label(
-            outer, textvariable=self.notice, anchor="w",
+            self.outer, textvariable=self.notice, anchor="w",
             bg=self.COLORS["notice_bg"], fg=self.COLORS["notice_fg"],
             padx=12, pady=7, font=("Segoe UI", 9),
         )
 
-        self.board_holder = ttk.Frame(outer, style="Card.TFrame")
-        self.board_holder.pack(fill="both", expand=True)
-        self.board_canvas = tk.Canvas(self.board_holder, background=self.COLORS["surface"],
-                                      highlightthickness=0)
-        self.board_hscroll = ttk.Scrollbar(self.board_holder, orient="horizontal",
-                                          command=self.board_canvas.xview)
-        self.board_canvas.configure(xscrollcommand=self.board_hscroll.set)
-        self.board_holder.rowconfigure(0, weight=1)
-        self.board_holder.columnconfigure(0, weight=1)
-        self.board_canvas.grid(row=0, column=0, sticky="nsew")
-        self.board_hscroll.grid(row=1, column=0, sticky="ew")
-        self.board = ttk.Frame(self.board_canvas, style="Panel.TFrame")
-        self.board_window = self.board_canvas.create_window((0, 0), window=self.board, anchor="nw")
-        self.board.bind("<Configure>", lambda _event: self.board_canvas.configure(
-            scrollregion=self.board_canvas.bbox("all")))
-        self.board_canvas.bind("<Configure>", self._resize_board)
+        self.board = ttk.Frame(self.outer, style="Panel.TFrame")
+        self.board.pack(fill="both", expand=True)
 
-    def _resize_board(self, event: tk.Event) -> None:
-        self.board_canvas.itemconfigure(self.board_window, height=max(event.height, 410))
+        self.sidebar = ttk.Frame(self.board, style="Panel.TFrame", width=210)
+        self.sidebar.pack(side="left", fill="y", padx=(0, 10))
+        self.sidebar.pack_propagate(False)
+        ttk.Label(self.sidebar, text="NAVIGATION", style="Muted.TLabel",
+                  font=("Segoe UI", 8, "bold")).pack(anchor="w", padx=12, pady=(6, 2))
+        self.nav_buttons = {}
+        for section_id, label in self.SECTIONS:
+            button = ttk.Button(
+                self.sidebar, text=label, style="Nav.TButton",
+                command=lambda sid=section_id: self._show_section(sid),
+            )
+            button.pack(fill="x", padx=10, pady=4)
+            self.nav_buttons[section_id] = button
 
-    def _column(self, title: str, width: int,
+        self.content_panel = ttk.Frame(self.board, style="Panel.TFrame")
+        self.content_panel.pack(side="left", fill="both", expand=True)
+        self.content_panel.rowconfigure(0, weight=1)
+        self.content_panel.columnconfigure(0, weight=1)
+
+    def _show_section(self, section_id: str) -> None:
+        if section_id not in self.section_frames:
+            return
+        self.active_section = section_id
+        for key, frame in self.section_frames.items():
+            if key == section_id:
+                frame.grid(row=0, column=0, sticky="nsew")
+            else:
+                frame.grid_remove()
+        for key, button in self.nav_buttons.items():
+            button.configure(
+                style="Nav.Active.TButton" if key == section_id else "Nav.TButton",
+            )
+
+    def _section_frame(self, section_id: str) -> ttk.Frame:
+        frame = ttk.Frame(self.content_panel, style="Panel.TFrame")
+        frame.columnconfigure(0, weight=1)
+        self.section_frames[section_id] = frame
+        return frame
+
+    def _section_actions(self, section: ttk.Frame,
+                         commands: list[tuple[str, Callable[[], None]]]) -> None:
+        row = ttk.Frame(section, style="Panel.TFrame")
+        row.grid(row=0, column=0, sticky="ew", padx=4, pady=(4, 0))
+        for index, (label, command) in enumerate(commands):
+            ttk.Button(row, text=label, style="Action.TButton", command=command).grid(
+                row=0, column=index, sticky="ew", padx=2,
+            )
+            row.columnconfigure(index, weight=1)
+
+    def _place_card(self, section: ttk.Frame, card: ttk.Frame,
+                    row: int, minsize: int, weight: int) -> None:
+        card.grid(row=row, column=0, sticky="nsew", padx=4, pady=4)
+        section.rowconfigure(row, weight=weight, minsize=minsize)
+
+    def _column(self, title: str, key: str, parent: ttk.Frame,
                 control_factory: Callable[[ttk.Frame], ttk.Widget] | None = None
                 ) -> tuple[ttk.Frame, ttk.Frame]:
-        frame = ttk.Frame(self.board, style="Panel.TFrame", width=width)
-        frame.pack(side="left", fill="y")
-        frame.pack_propagate(False)
+        frame = ttk.Frame(parent, style="Card.TFrame")
         title_row = tk.Frame(frame, background=self.COLORS["header"], height=42)
         title_row.pack(fill="x", padx=1, pady=(1, 0))
         title_row.pack_propagate(False)
@@ -320,78 +333,131 @@ class SchedulingApp:
                  foreground=self.COLORS["primary_dark"], font=("Segoe UI", 9, "bold"),
                  anchor="w").pack(side="left", fill="x", expand=True, padx=(11, 4))
         if control_factory is not None:
-            control = control_factory(title_row) # type: ignore
-            control.pack(side="right", padx=(6, 0))
-        separator = ttk.Separator(frame, orient="horizontal")
-        separator.pack(fill="x")
+            control = control_factory(title_row)  # type: ignore
+            control.pack(side="right", padx=(6, 8))
+        ttk.Separator(frame, orient="horizontal").pack(fill="x")
         content = ttk.Frame(frame, style="Panel.TFrame")
-        content.pack(fill="both", expand=True, padx=12, pady=12)
+        content.pack(fill="both", expand=True, padx=14, pady=14)
+        self.cards[key] = (frame, content)
         return frame, content
 
     def _refresh_board(self) -> None:
-        for child in self.board.winfo_children():
+        for child in self.content_panel.winfo_children():
             child.destroy()
+        self.cards = {}
+        self.section_frames = {}
+        self.curriculum_summary = None
         if self.selected_department.get() not in [d.code for d in self.departments]:
-            self.selected_department.set("")
+            self.selected_department.set(self.departments[0].code if self.departments else "")
         department = self._active_department()
-        if department and self.selected_program.get() in department.programs:
+        if department and self.selected_program.get() not in department.programs:
+            self.selected_program.set(department.programs[0] if department.programs else "")
+        if department and self.selected_program.get():
             self.curriculum = self.database.load_curriculum(
                 self.selected_program.get(), department.code
             )
         else:
             self.curriculum = {}
 
-        def create_department_combo(parent: ttk.Frame) -> ttk.Combobox:
-            self.department_combo = ttk.Combobox(
-                parent, textvariable=self.selected_department,
-                state="readonly", width=9,
-                values=["Select"] + [d.code for d in self.departments],
-            )
-            self.department_combo.bind("<<ComboboxSelected>>", self._department_changed)
-            return self.department_combo
+        self._build_people_section(department)
+        self._build_schedule_section()
+        self._build_resources_section()
+        self._build_data_section(department)
+        self._show_section(self.active_section)
 
-        _, department_content = self._column("Dept. / Prog.", 260, create_department_combo)
-        self.program_list = tk.Listbox(
-            department_content, height=12, exportselection=False, borderwidth=0,
+    def _build_people_section(self, department: Department | None) -> None:
+        section = self._section_frame("people")
+        self._section_actions(section, (
+            ("+  Department", self.open_department_dialog),
+            ("+  Program", self.open_program_dialog),
+            ("+  Professor", self.open_professor_dialog),
+        ))
+
+        def create_dept_program_label(parent: ttk.Frame) -> tk.Label:
+            self.dept_program_label = tk.Label(
+                parent, text=self._dept_program_text(),
+                background=self.COLORS["header"],
+                foreground=self.COLORS["primary_dark"],
+                font=("Segoe UI", 9, "bold"),
+            )
+            return self.dept_program_label
+
+        _, department_content = self._column(
+            "Dept. / Prog.", "department", section, create_dept_program_label,
+        )
+        filter_row = ttk.Frame(department_content, style="Panel.TFrame")
+        filter_row.pack(fill="x", pady=(0, 8))
+        ttk.Label(filter_row, text="Filter A–Z", style="Muted.TLabel").pack(
+            side="left", padx=(0, 8),
+        )
+        ttk.Entry(filter_row, textvariable=self.program_filter).pack(
+            side="left", fill="x", expand=True,
+        )
+
+        lists_row = ttk.Frame(department_content, style="Panel.TFrame")
+        lists_row.pack(fill="both", expand=True)
+        lists_row.columnconfigure(0, weight=1, uniform="deptprog")
+        lists_row.columnconfigure(1, weight=2, uniform="deptprog")
+        lists_row.rowconfigure(1, weight=1)
+
+        departments_frame = ttk.Frame(lists_row, style="Panel.TFrame")
+        departments_frame.grid(row=0, column=0, rowspan=2, sticky="nsew", padx=(0, 8))
+        ttk.Label(departments_frame, text="DEPARTMENTS", style="Muted.TLabel",
+                  font=("Segoe UI", 8, "bold")).pack(anchor="w")
+        self.department_list = tk.Listbox(
+            departments_frame, height=12, exportselection=False, borderwidth=0,
             relief="flat", activestyle="none", background=self.COLORS["surface"],
             foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
             selectforeground=self.COLORS["select_fg"], highlightthickness=0,
-            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 10),
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
+        )
+        self.department_list.pack(fill="both", expand=True)
+        self.department_list.bind("<<ListboxSelect>>", self._department_list_selected)
+
+        programs_frame = ttk.Frame(lists_row, style="Panel.TFrame")
+        programs_frame.grid(row=0, column=1, rowspan=2, sticky="nsew")
+        ttk.Label(programs_frame, text="PROGRAMS", style="Muted.TLabel",
+                  font=("Segoe UI", 8, "bold")).pack(anchor="w")
+        self.program_list = tk.Listbox(
+            programs_frame, height=12, exportselection=False, borderwidth=0,
+            relief="flat", activestyle="none", background=self.COLORS["surface"],
+            foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
+            selectforeground=self.COLORS["select_fg"], highlightthickness=0,
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
         )
         self.program_list.pack(fill="both", expand=True)
-        if department:
-            for program in department.programs:
-                self.program_list.insert("end", program)
-            if self.selected_program.get() in department.programs:
-                program_index = department.programs.index(self.selected_program.get())
-                self.program_list.selection_set(program_index)
-                self.program_list.activate(program_index)
-            self.program_list.bind("<<ListboxSelect>>", self._program_changed)
-        else:
-            department_content.pack_propagate(False)
-            ttk.Label(department_content, text="Select a department to view programs.", style="Muted.TLabel",
-                      wraplength=220).pack(anchor="w")
+        self.program_list.bind("<<ListboxSelect>>", self._program_changed)
+        self.program_list.bind("<Double-Button-1>", self._open_program_options)
+        self._refresh_department_program_lists()
+        self._place_card(
+            section, self.cards["department"][0], 1, *self.SECTION_ROWS["people"][0],
+        )
 
-        _, professor_content = self._column("Professor", 210)
+        _, professor_content = self._column("Professor", "professor", section)
         self.professor_list = tk.Listbox(
             professor_content, height=12, exportselection=False, borderwidth=0,
             relief="flat", activestyle="none", background=self.COLORS["surface"],
             foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
             selectforeground=self.COLORS["select_fg"], highlightthickness=0,
-            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 10),
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
         )
         self.professor_list.pack(fill="both", expand=True)
         for professor in self._visible_professors():
             self.professor_list.insert("end", professor.name)
         self.professor_list.bind("<Double-Button-1>", self._open_professor_options)
+        self._place_card(
+            section, self.cards["professor"][0], 2, *self.SECTION_ROWS["people"][1],
+        )
 
-        _, day_content = self._column("Day", 135)
+    def _build_schedule_section(self) -> None:
+        section = self._section_frame("schedule")
+        _, day_content = self._column("Day", "day", section)
         day_list = tk.Listbox(
             day_content, height=6, exportselection=False, borderwidth=0,
             relief="flat", activestyle="none", background=self.COLORS["surface"],
             foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
             selectforeground=self.COLORS["select_fg"], highlightthickness=0,
-            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 10),
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
         )
         day_list.pack(fill="both", expand=True)
         for day in Database.DAY_ORDER:
@@ -399,6 +465,10 @@ class SchedulingApp:
         if self.selected_day.get():
             day_list.selection_set(day_list.get(0, "end").index(self.selected_day.get()))
         day_list.bind("<<ListboxSelect>>", lambda _event: self._day_changed(day_list))
+        self._place_card(
+            section, self.cards["day"][0], 0, *self.SECTION_ROWS["schedule"][0],
+        )
+
         def create_period_combo(parent: ttk.Frame) -> ttk.Combobox:
             combo = ttk.Combobox(
                 parent, textvariable=self.selected_period, state="readonly",
@@ -407,13 +477,13 @@ class SchedulingApp:
             combo.bind("<<ComboboxSelected>>", lambda _event: self._refresh_board())
             return combo
 
-        _, time_content = self._column("Time", 225, create_period_combo)
+        _, time_content = self._column("Time", "time", section, create_period_combo)
         time_list = tk.Listbox(
             time_content, height=12, exportselection=False, borderwidth=0,
             relief="flat", activestyle="none", background=self.COLORS["surface"],
             foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
             selectforeground=self.COLORS["select_fg"], highlightthickness=0,
-            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 10),
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
         )
         time_list.pack(fill="both", expand=True)
         for slot in self._visible_time_slots():
@@ -421,6 +491,16 @@ class SchedulingApp:
         if self.selected_time.get() in self._visible_time_slots():
             time_list.selection_set(self._visible_time_slots().index(self.selected_time.get()))
         time_list.bind("<<ListboxSelect>>", lambda _event: self._time_changed(time_list))
+        self._place_card(
+            section, self.cards["time"][0], 1, *self.SECTION_ROWS["schedule"][1],
+        )
+
+    def _build_resources_section(self) -> None:
+        section = self._section_frame("resources")
+        self._section_actions(section, (
+            ("+  Room", self.open_room_dialog),
+            ("+  Subject", self.open_subject_dialog),
+        ))
 
         locations = {
             f"{building} / {floor}": (building, floor)
@@ -437,13 +517,13 @@ class SchedulingApp:
             combo.bind("<<ComboboxSelected>>", lambda _event: self._refresh_board())
             return combo
 
-        _, room_content = self._column("Room", 190, create_floor_combo)
+        _, room_content = self._column("Room", "room", section, create_floor_combo)
         room_list = tk.Listbox(
             room_content, height=6, exportselection=False, borderwidth=0,
             relief="flat", activestyle="none", background=self.COLORS["surface"],
             foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
             selectforeground=self.COLORS["select_fg"], highlightthickness=0,
-            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 10),
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
         )
         room_list.pack(fill="both", expand=True)
         location = locations.get(self.selected_floor.get())
@@ -460,6 +540,9 @@ class SchedulingApp:
                 room_content, text="No rooms yet. Use + Room to add one.",
                 style="Muted.TLabel", wraplength=160,
             ).pack(anchor="w", pady=(8, 0))
+        self._place_card(
+            section, self.cards["room"][0], 1, *self.SECTION_ROWS["resources"][0],
+        )
 
         def create_year_combo(parent: ttk.Frame) -> ttk.Combobox:
             combo = ttk.Combobox(
@@ -469,15 +552,19 @@ class SchedulingApp:
             combo.bind("<<ComboboxSelected>>", lambda _event: self._refresh_board())
             return combo
 
-        _, subject_content = self._column("Subj.", 340, create_year_combo)
+        _, subject_content = self._column("Subj.", "subject", section, create_year_combo)
         self._build_subject_content(subject_content)
-        _, subject_type_content = self._column("Subj. type", 150)
+        self._place_card(
+            section, self.cards["subject"][0], 2, *self.SECTION_ROWS["resources"][1],
+        )
+
+        _, subject_type_content = self._column("Subj. type", "subject_type", section)
         subject_type_list = tk.Listbox(
             subject_type_content, height=2, exportselection=False, borderwidth=0,
             relief="flat", activestyle="none", background=self.COLORS["surface"],
             foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
             selectforeground=self.COLORS["select_fg"], highlightthickness=0,
-            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 10),
+            highlightcolor=self.COLORS["highlight"], font=("Segoe UI", 11),
         )
         subject_type_list.pack(fill="both", expand=True)
         for subject_type in ("Laboratory", "Lecture"):
@@ -490,12 +577,57 @@ class SchedulingApp:
             "<<ListboxSelect>>",
             lambda _event: self._subject_type_changed(subject_type_list),
         )
+        self._place_card(
+            section, self.cards["subject_type"][0], 3, *self.SECTION_ROWS["resources"][2],
+        )
+
+    def _build_data_section(self, department: Department | None) -> None:
+        section = self._section_frame("data")
+        _, content = self._column("Import & Export", "data", section)
+        ttk.Label(content, text="Curriculum workbook tools",
+                  style="Header.TLabel").pack(anchor="w")
+        ttk.Label(
+            content,
+            text="Import a subject curriculum from an .xlsx workbook, or export the "
+                 "selected program's curriculum to an .xlsx file that can be re-imported.",
+            style="Muted.TLabel", wraplength=380,
+        ).pack(anchor="w", pady=(4, 12))
+        ttk.Button(content, text="IMPORT SUBJECT", style="Primary.TButton",
+                   command=self.import_file).pack(fill="x", pady=(0, 6))
+        ttk.Button(content, text="EXPORT CURRICULUM", style="Action.TButton",
+                   command=self.export_curriculum).pack(fill="x")
+        total = sum(
+            len(subjects)
+            for semesters in self.curriculum.values()
+            for subjects in semesters.values()
+        )
+        summary_program = (
+            f"{department.code} — {self.selected_program.get()}"
+            if department and self.selected_program.get() else "No program selected"
+        )
+        summary_text = (
+            f"Selected: {summary_program} — {total} subject(s) loaded."
+            if total else f"Selected: {summary_program} — no curriculum loaded yet."
+        )
+        self.curriculum_summary = ttk.Label(
+            content, text=summary_text, style="Muted.TLabel", wraplength=380,
+        )
+        self.curriculum_summary.pack(anchor="w", pady=(14, 0))
+        self._place_card(section, self.cards["data"][0], 0, 200, 1)
 
     def _build_subject_content(self, parent: ttk.Frame) -> None:
         year_data = self.curriculum.get(self.selected_year.get(), {})
-        for semester, label in (("1st Sem", "1ST SEMESTER"), ("2nd Sem", "2ND SEMESTER")):
+        parent.columnconfigure(0, weight=1, uniform="semester")
+        parent.columnconfigure(1, weight=1, uniform="semester")
+        parent.rowconfigure(0, weight=1)
+        for column, (semester, label) in enumerate((
+            ("1st Sem", "1ST SEMESTER"), ("2nd Sem", "2ND SEMESTER"),
+        )):
             section = ttk.Frame(parent, style="Panel.TFrame")
-            section.pack(fill="both", expand=True, pady=(0, 10))
+            section.grid(
+                row=0, column=column, sticky="nsew",
+                padx=(0, 5) if column == 0 else (5, 0),
+            )
             tk.Label(
                 section, text=label, anchor="w", background=self.COLORS["accent"],
                 foreground=self.COLORS["primary_dark"],
@@ -510,7 +642,7 @@ class SchedulingApp:
                     foreground=self.COLORS["ink"], selectbackground=self.COLORS["select_bg"],
                     selectforeground=self.COLORS["select_fg"],
                     highlightthickness=0,
-                    font=("Segoe UI", 10),
+                    font=("Segoe UI", 11),
                 )
                 subject_list.pack(fill="both", expand=True)
                 for subject in subjects:
@@ -624,9 +756,64 @@ class SchedulingApp:
         display_hour = hour % 12 or 12
         return f"{display_hour}:{minute:02d} {period}"
 
-    def _department_changed(self, _event: tk.Event | None = None) -> None:
-        if self.selected_department.get() == "Select":
-            self.selected_department.set("")
+    def _dept_program_text(self) -> str:
+        department = self.selected_department.get()
+        program = self.selected_program.get()
+        if department and program:
+            return f"{department} | {program}"
+        return department or "No department"
+
+    def _on_program_filter_changed(self, *_args: object) -> None:
+        self._refresh_department_program_lists()
+
+    def _filtered_departments(self) -> list[Department]:
+        text = self.program_filter.get().strip().lower()
+        if not text:
+            return list(self.departments)
+        return [
+            item for item in self.departments
+            if text in item.code.lower() or text in item.name.lower()
+        ]
+
+    def _filtered_programs(self, department: Department | None) -> list[str]:
+        if department is None:
+            return []
+        text = self.program_filter.get().strip().lower()
+        if not text:
+            return list(department.programs)
+        return [program for program in department.programs if text in program.lower()]
+
+    def _refresh_department_program_lists(self) -> None:
+        if not (hasattr(self, "department_list") and self.department_list.winfo_exists()):
+            return
+        departments = self._filtered_departments()
+        self.department_list.delete(0, "end")
+        for item in departments:
+            self.department_list.insert("end", f"{item.code} - {item.name}")
+        department_code = self.selected_department.get()
+        codes = [item.code for item in departments]
+        if department_code in codes:
+            self.department_list.selection_set(codes.index(department_code))
+
+        department = self._active_department()
+        programs = self._filtered_programs(department)
+        self.program_list.delete(0, "end")
+        for program in programs:
+            self.program_list.insert("end", program)
+        program_name = self.selected_program.get()
+        if program_name in programs:
+            program_index = programs.index(program_name)
+            self.program_list.selection_set(program_index)
+            self.program_list.activate(program_index)
+
+    def _department_list_selected(self, _event: tk.Event | None = None) -> None:
+        selection = self.department_list.curselection()
+        if not selection:
+            return
+        code = self.department_list.get(selection[0]).split(" - ", 1)[0]
+        if code == self.selected_department.get():
+            return
+        self.selected_department.set(code)
         self.selected_program.set("")
         self._refresh_board()
 
@@ -635,13 +822,32 @@ class SchedulingApp:
         if not selection:
             return
         self.selected_program.set(self.program_list.get(selection[0]))
+        self._refresh_program_dependents()
+
+    def _refresh_program_dependents(self) -> None:
+        """Rebuild only the program-dependent sections.
+
+        The full board rebuild destroys the department/program listboxes, so a
+        double-click on the program list never reaches the options modal —
+        the first click recreates the widget before the second one lands.
+        """
         department = self._active_department()
-        if department is not None:
+        if department and self.selected_program.get():
             self.curriculum = self.database.load_curriculum(
                 self.selected_program.get(), department.code
             )
-        self._refresh_board()
-        self._open_program_options()
+        else:
+            self.curriculum = {}
+        for key in ("resources", "data"):
+            frame = self.section_frames.get(key)
+            if frame is not None and frame.winfo_exists():
+                frame.destroy()
+        self.curriculum_summary = None
+        self._build_resources_section()
+        self._build_data_section(department)
+        if hasattr(self, "dept_program_label") and self.dept_program_label.winfo_exists():
+            self.dept_program_label.configure(text=self._dept_program_text())
+        self._show_section(self.active_section)
 
     def _day_changed(self, day_list: tk.Listbox) -> None:
         selection = day_list.curselection()
@@ -666,7 +872,7 @@ class SchedulingApp:
     def show_notice(self, message: str) -> None:
         self.notice.set(message)
         if not self.notice_label.winfo_ismapped():
-            self.notice_label.pack(fill="x", pady=(0, 12), before=self.board_holder)
+            self.notice_label.pack(fill="x", pady=(0, 12), before=self.board)
         if self.notice_after_id:
             self.root.after_cancel(self.notice_after_id)
         self.notice_after_id = self.root.after(3000, self._hide_notice)
@@ -681,6 +887,29 @@ class SchedulingApp:
         x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 2
         dialog.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    def export_curriculum(self) -> None:
+        department = self._active_department()
+        program = self.selected_program.get()
+        if not department or not program or not self.curriculum:
+            self.show_notice(
+                "Select a department and program with a curriculum to export"
+            )
+            return
+        path = filedialog.asksaveasfilename(
+            title="Export curriculum workbook",
+            defaultextension=".xlsx",
+            initialfile=f"{program.replace(' ', '_')}_curriculum.xlsx",
+            filetypes=[("Excel workbook", "*.xlsx")],
+        )
+        if not path:
+            return
+        try:
+            write_xlsx(Path(path), self.curriculum)
+        except OSError as error:
+            self.show_notice(f"Could not export curriculum: {error}")
+            return
+        self.show_notice(f"Curriculum exported to {Path(path).name}")
 
     def import_file(self) -> None:
         program_options = [

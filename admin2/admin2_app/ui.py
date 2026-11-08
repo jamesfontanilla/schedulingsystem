@@ -12,6 +12,11 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from xml.etree import ElementTree
 
+from admin2_app.professor_pdf import (
+    FPDFException,
+    export_professor_pdf,
+    professor_pdf_filename,
+)
 from admin2_app.schedule_import import (
     canonical_day,
     canonical_type,
@@ -24,6 +29,24 @@ DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 YEARS = ("1st Year", "2nd Year", "3rd Year", "4th Year")
 SEMESTERS = ("1st Sem", "2nd Sem")
 FILTER_ALL = "All"
+COMPACT_BREAKPOINT = 1180
+
+WIDE_SCHEDULE_COLUMNS = (
+    ("day", "Day", 68),
+    ("time", "Time", 118),
+    ("program", "Program", 100),
+    ("year", "Year", 72),
+    ("subject", "Subject", 190),
+    ("type", "Type", 78),
+    ("professor", "Professor", 130),
+    ("room", "Room", 72),
+)
+COMPACT_SCHEDULE_COLUMNS = (
+    ("when", "Day / Time", 175),
+    ("program_year", "Program / Year", 185),
+    ("subject_type", "Subject / Type", 300),
+    ("professor_room", "Professor / Room", 220),
+)
 
 
 class Admin2App:
@@ -75,9 +98,12 @@ class Admin2App:
         }
         self.logs: list[str] = []
         self.value_labels: dict[str, ttk.Label] = {}
+        self._layout_mode: str | None = None
+        self._layout_after_id: str | None = None
 
         self._configure_styles()
         self._build_interface()
+        self.root.bind("<Configure>", self._queue_responsive_layout, add="+")
         self.log(f"Admin 2 started (database: {self.database.path})")
         self._refresh_schedule_list()
         self._update_conflict_warning()
@@ -86,6 +112,9 @@ class Admin2App:
         self.root.attributes("-fullscreen", not self.root.attributes("-fullscreen"))
 
     def _close(self) -> None:
+        if self._layout_after_id:
+            self.root.after_cancel(self._layout_after_id)
+            self._layout_after_id = None
         if self.notice_after_id:
             self.root.after_cancel(self.notice_after_id)
             self.notice_after_id = None
@@ -153,10 +182,40 @@ class Admin2App:
         self.outer = ttk.Frame(self.root)
         self.outer.pack(fill="both", expand=True, padx=12, pady=8)
 
-        nav = ttk.Frame(self.outer, style="Card.TFrame", padding=(16, 10))
-        nav.pack(fill="x", pady=(0, 10))
-        ttk.Label(nav, text="ADMIN 2", style="ColumnTitle.TLabel").pack(side="left", padx=(4, 18))
-        for label, command in (
+        self.header_card = ttk.Frame(self.outer, style="Card.TFrame", padding=(16, 10))
+        self.header_card.pack(fill="x", pady=(0, 8))
+
+        self.header_primary = ttk.Frame(self.header_card, style="Card.TFrame")
+        self.header_primary.pack(fill="x")
+        ttk.Label(
+            self.header_primary, text="ADMIN 2", style="ColumnTitle.TLabel",
+        ).pack(side="left", padx=(4, 12))
+        ttk.Label(
+            self.header_primary, text="Scheduling Workspace", style="Muted.TLabel",
+        ).pack(side="left")
+
+        self.window_controls = ttk.Frame(self.header_primary, style="Card.TFrame")
+        self.window_controls.pack(side="right", padx=(8, 2))
+        ttk.Button(
+            self.window_controls, text="—", width=3, command=self.root.iconify,
+        ).pack(side="left", padx=1)
+        ttk.Button(
+            self.window_controls, text="✕", width=3, style="Danger.TButton",
+            command=self._close,
+        ).pack(side="left", padx=1)
+        ttk.Button(
+            self.header_primary, text="IMPORT SCHED", style="Primary.TButton",
+            command=self.import_schedule,
+        ).pack(side="right", padx=3)
+        ttk.Button(
+            self.header_primary, text="⚙  Settings", style="Action.TButton",
+            command=self.open_settings_dialog,
+        ).pack(side="right", padx=3)
+
+        self.header_actions = ttk.Frame(self.header_card, style="Card.TFrame")
+        self.header_actions.pack(fill="x", pady=(8, 0))
+        self.set_buttons: list[ttk.Button] = []
+        for column, (label, command) in enumerate((
             ("SET DEPARTMENT", self.set_department),
             ("SET PROGRAM", self.set_program),
             ("SET PROF", self.set_professor),
@@ -165,127 +224,232 @@ class Admin2App:
             ("SET ROOM", self.set_room),
             ("SET SUBJECT", self.set_subject),
             ("SET SUBJECT TYPE", self.set_subject_type),
-        ):
-            ttk.Button(nav, text=label, style="Action.TButton",
-                       command=command).pack(side="left", padx=3)
+        )):
+            button = ttk.Button(
+                self.header_actions, text=label, style="Action.TButton", command=command,
+            )
+            button.grid(row=0, column=column, sticky="ew", padx=2, pady=2)
+            self.header_actions.columnconfigure(column, weight=1)
+            self.set_buttons.append(button)
 
-        window_controls = ttk.Frame(nav, style="Card.TFrame")
-        window_controls.pack(side="right", padx=(0, 2))
-        ttk.Button(window_controls, text="—", width=3,
-                   command=self.root.iconify).pack(side="left", padx=1)
-        ttk.Button(window_controls, text="✕", width=3, style="Danger.TButton",
-                   command=self._close).pack(side="left", padx=1)
-        ttk.Button(nav, text="IMPORT SCHED", style="Primary.TButton",
-                   command=self.import_schedule).pack(side="right", padx=3)
-        ttk.Button(nav, text="⚙  Settings", style="Action.TButton",
-                   command=self.open_settings_dialog).pack(side="right", padx=3)
-
+        self.notice_container = ttk.Frame(self.outer, style="Card.TFrame", height=36)
+        self.notice_container.pack(fill="x", pady=(0, 8))
+        self.notice_container.pack_propagate(False)
         self.notice_label = tk.Label(
-            self.outer, textvariable=self.notice, anchor="w",
+            self.notice_container, textvariable=self.notice, anchor="w",
             bg=self.COLORS["notice_bg"], fg=self.COLORS["notice_fg"],
             padx=12, pady=7, font=("Segoe UI", 9),
         )
+        self.notice_label.pack(fill="both", expand=True)
 
-        logs_card = ttk.Frame(self.outer, style="Card.TFrame", padding=(20, 10))
-        logs_card.pack(side="bottom", fill="x", pady=(10, 0))
-        ttk.Label(logs_card, text="LOGS", font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        self.logs_listbox = self._listbox(logs_card)
-        self.logs_listbox.configure(height=7)
-        self.logs_listbox.pack(fill="x", pady=(8, 0))
+        self.logs_card = ttk.Frame(self.outer, style="Card.TFrame", padding=(20, 10))
+        self.logs_card.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Label(self.logs_card, text="LOGS", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        logs_frame = ttk.Frame(self.logs_card, style="Panel.TFrame")
+        logs_frame.pack(fill="x", pady=(8, 0))
+        self.logs_listbox = self._listbox(logs_frame)
+        self.logs_listbox.configure(height=5, yscrollcommand=lambda first, last: self.logs_vscroll.set(first, last))
+        self.logs_vscroll = ttk.Scrollbar(
+            logs_frame, orient="vertical", command=self.logs_listbox.yview,
+        )
+        self.logs_listbox.pack(side="left", fill="both", expand=True)
+        self.logs_vscroll.pack(side="right", fill="y")
 
-        content = ttk.Frame(self.outer)
-        content.pack(fill="both", expand=True)
+        self.content = ttk.Frame(self.outer)
+        self.content.pack(fill="both", expand=True)
 
-        preview = ttk.Frame(content, style="Card.TFrame", padding=(20, 16))
-        preview.pack(side="left", fill="y")
-        preview.configure(width=400)
-        preview.pack_propagate(False)
-        self.summary_card = preview
-        ttk.Label(preview, text="PREVIEW SCHED ENTRY",
+        self.preview_card = ttk.Frame(self.content, style="Card.TFrame", padding=(20, 16))
+        self.summary_card = self.preview_card
+        ttk.Label(self.preview_card, text="PREVIEW SCHED ENTRY",
                   font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        grid = ttk.Frame(preview, style="Panel.TFrame")
-        grid.pack(fill="x", pady=(10, 8))
+        self.preview_grid = ttk.Frame(self.preview_card, style="Panel.TFrame")
+        self.preview_grid.pack(fill="x", pady=(10, 8))
         titles = {
             "department": "Department", "program": "Program", "professor": "Professor",
             "day": "Day", "time": "Time", "room": "Room",
             "subject": "Subject", "subject_type": "Subject type",
         }
         self.value_labels = {}
+        self.preview_labels: dict[str, ttk.Label] = {}
         for row, key in enumerate(titles):
-            ttk.Label(grid, text=titles[key], style="Header.TLabel").grid(
-                row=row, column=0, sticky="w", pady=3, padx=(0, 24))
-            value = ttk.Label(grid, text="Not set", style="Muted.TLabel", wraplength=280)
+            caption = ttk.Label(self.preview_grid, text=titles[key], style="Header.TLabel")
+            caption.grid(row=row, column=0, sticky="w", pady=3, padx=(0, 24))
+            value = ttk.Label(self.preview_grid, text="Not set", style="Muted.TLabel", wraplength=280)
             value.grid(row=row, column=1, sticky="w", pady=3)
+            self.preview_labels[key] = caption
             self.value_labels[key] = value
-        grid.columnconfigure(1, weight=1)
+        self.preview_grid.columnconfigure(1, weight=1)
         self.conflict_label = tk.Label(
-            preview, text="", anchor="w", wraplength=350,
+            self.preview_card, text="", anchor="w", wraplength=350,
             bg=self.COLORS["panel"], fg=self.COLORS["danger"],
             font=("Segoe UI", 9, "bold"), justify="left",
         )
         self.conflict_label.pack(anchor="w", fill="x", pady=(2, 8))
-        actions = ttk.Frame(preview, style="Panel.TFrame")
+        actions = ttk.Frame(self.preview_card, style="Panel.TFrame")
         actions.pack(fill="x")
         ttk.Button(actions, text="ADD TO SCHEDULE", style="Primary.TButton",
                    command=self.add_to_schedule).pack(side="left")
         ttk.Button(actions, text="Clear", command=self.clear_entry).pack(side="left", padx=(8, 0))
 
-        list_card = ttk.Frame(content, style="Card.TFrame", padding=(20, 12))
-        list_card.pack(side="left", fill="both", expand=True, padx=(10, 0))
-        ttk.Label(list_card, text="SCHEDULES", font=("Segoe UI", 12, "bold")).pack(anchor="w")
-        ttk.Label(list_card, text="Double-click a row to edit or delete it.",
+        self.list_card = ttk.Frame(self.content, style="Card.TFrame", padding=(20, 12))
+        ttk.Label(self.list_card, text="SCHEDULES", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        ttk.Label(self.list_card, text="Double-click a row to edit or delete it.",
                   style="Muted.TLabel").pack(anchor="w")
-        filter_bar = ttk.Frame(list_card, style="Panel.TFrame")
-        filter_bar.pack(fill="x", pady=(8, 8))
+        self.filter_bar = ttk.Frame(self.list_card, style="Panel.TFrame")
+        self.filter_bar.pack(fill="x", pady=(8, 8))
         self.filter_combos: dict[str, ttk.Combobox] = {}
+        self.filter_controls: list[tuple[ttk.Label, ttk.Combobox]] = []
         for key, label in (
             ("day", "Day"), ("time", "Time"), ("professor", "Professor"),
             ("program", "Program"), ("type", "Type"),
         ):
-            ttk.Label(filter_bar, text=label, style="Muted.TLabel").pack(side="left", padx=(8, 3))
+            caption = ttk.Label(self.filter_bar, text=label, style="Muted.TLabel")
             combo = ttk.Combobox(
-                filter_bar, textvariable=self.filters[key], state="readonly", width=16,
+                self.filter_bar, textvariable=self.filters[key], state="readonly",
             )
-            combo.pack(side="left")
             combo.bind("<<ComboboxSelected>>", lambda _e: self._refresh_schedule_list())
             self.filter_combos[key] = combo
-        ttk.Button(filter_bar, text="Clear filters",
-                   command=self.clear_filters).pack(side="left", padx=(10, 0))
-        ttk.Button(filter_bar, text="⭳  EXPORT", style="Primary.TButton",
-                   command=self.export_schedule).pack(side="right")
+            self.filter_controls.append((caption, combo))
+        self.clear_filters_button = ttk.Button(
+            self.filter_bar, text="Clear filters", command=self.clear_filters,
+        )
+        self.export_button = ttk.Button(
+            self.filter_bar, text="⭳  EXPORT", style="Primary.TButton",
+            command=self.export_schedule,
+        )
 
-        table_frame = ttk.Frame(list_card, style="Panel.TFrame")
-        table_frame.pack(fill="both", expand=True)
-        columns = ("day", "time", "program", "year", "subject", "type", "professor", "room")
-        self.schedule_tree = ttk.Treeview(table_frame, columns=columns, show="headings")
-        headings = ("Day", "Time", "Program", "Year", "Subject", "Type", "Professor", "Room")
-        widths = (90, 170, 150, 80, 280, 90, 180, 80)
-        for column, heading, width in zip(columns, headings, widths):
-            self.schedule_tree.heading(column, text=heading)
-            self.schedule_tree.column(column, width=width, anchor="w", stretch=False)
-        self.schedule_vscroll = ttk.Scrollbar(table_frame, orient="vertical",
-                                             command=self.schedule_tree.yview)
-        self.schedule_hscroll = ttk.Scrollbar(table_frame, orient="horizontal",
-                                             command=self.schedule_tree.xview)
-        self.schedule_tree.configure(yscrollcommand=self.schedule_vscroll.set,
-                                     xscrollcommand=self.schedule_hscroll.set)
+        self.table_frame = ttk.Frame(self.list_card, style="Panel.TFrame")
+        self.table_frame.pack(fill="both", expand=True)
+        self.schedule_tree = ttk.Treeview(self.table_frame, show="headings")
+        self.schedule_vscroll = ttk.Scrollbar(
+            self.table_frame, orient="vertical", command=self.schedule_tree.yview,
+        )
+        self.schedule_tree.configure(yscrollcommand=self.schedule_vscroll.set)
         self.schedule_tree.bind(
             "<Double-Button-1>", lambda _event: self._on_schedule_activated())
-        table_frame.rowconfigure(0, weight=1)
-        table_frame.columnconfigure(0, weight=1)
+        self.table_frame.rowconfigure(0, weight=1)
+        self.table_frame.columnconfigure(0, weight=1)
         self.schedule_tree.grid(row=0, column=0, sticky="nsew")
         self.schedule_vscroll.grid(row=0, column=1, sticky="ns")
-        self.schedule_hscroll.grid(row=1, column=0, sticky="ew")
 
+        self._layout_mode = None
+        self._apply_responsive_layout(force=True)
         self._refresh_summary()
 
     def _rebuild_interface(self) -> None:
+        selected = self.schedule_tree.selection() if hasattr(self, "schedule_tree") else ()
+        yview = self.schedule_tree.yview() if hasattr(self, "schedule_tree") else (0.0, 1.0)
         if hasattr(self, "outer") and self.outer.winfo_exists():
             self.outer.destroy()
         self._build_interface()
         self._replay_logs()
         self._refresh_schedule_list()
+        if selected and self.schedule_tree.exists(selected[0]):
+            self.schedule_tree.selection_set(selected[0])
+            self.schedule_tree.see(selected[0])
+        elif yview:
+            self.schedule_tree.yview_moveto(yview[0])
         self._update_conflict_warning()
+
+    def _queue_responsive_layout(self, event: tk.Event) -> None:
+        if event.widget is not self.root:
+            return
+        if self._layout_after_id:
+            self.root.after_cancel(self._layout_after_id)
+        self._layout_after_id = self.root.after(40, self._apply_responsive_layout)
+
+    def _apply_responsive_layout(self, force: bool = False) -> None:
+        self._layout_after_id = None
+        width = self.root.winfo_width()
+        mode = "compact" if width < COMPACT_BREAKPOINT else "wide"
+        if not force and mode == self._layout_mode:
+            return
+        self._layout_mode = mode
+        columns = 4
+        for button in self.set_buttons:
+            button.grid_forget()
+        for column in range(4):
+            self.header_actions.columnconfigure(column, weight=1 if column < columns else 0)
+        for index, button in enumerate(self.set_buttons):
+            button.grid(
+                row=index // columns, column=index % columns,
+                sticky="ew", padx=2, pady=2,
+            )
+
+        self.preview_card.grid_forget()
+        self.list_card.grid_forget()
+        self.content.columnconfigure(0, weight=0)
+        self.content.columnconfigure(1, weight=0)
+        self.content.rowconfigure(0, weight=0)
+        self.content.rowconfigure(1, weight=0)
+        if mode == "wide":
+            self.preview_card.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+            self.list_card.grid(row=0, column=1, sticky="nsew")
+            self.content.columnconfigure(0, weight=2, uniform="content")
+            self.content.columnconfigure(1, weight=5, uniform="content")
+            self.content.rowconfigure(0, weight=1)
+        else:
+            self.preview_card.grid(row=0, column=0, sticky="nsew", pady=(0, 10))
+            self.list_card.grid(row=1, column=0, sticky="nsew")
+            self.content.columnconfigure(0, weight=1)
+            self.content.rowconfigure(0, weight=0)
+            self.content.rowconfigure(1, weight=1)
+
+        wraplength = 280 if mode == "wide" else max((width - 300) // 2, 240)
+        if mode == "compact":
+            for index, key in enumerate(self.value_labels):
+                group = index % 2
+                row = index // 2
+                self.preview_labels[key].grid(
+                    row=row, column=group * 2, sticky="w", pady=3,
+                    padx=(0, 10),
+                )
+                self.value_labels[key].grid(
+                    row=row, column=group * 2 + 1, sticky="w", pady=3,
+                    padx=(0, 18),
+                )
+            self.preview_grid.columnconfigure(1, weight=1)
+            self.preview_grid.columnconfigure(3, weight=1)
+        else:
+            for row, key in enumerate(self.value_labels):
+                self.preview_labels[key].grid(
+                    row=row, column=0, sticky="w", pady=3, padx=(0, 24),
+                )
+                self.value_labels[key].grid(row=row, column=1, sticky="w", pady=3)
+            self.preview_grid.columnconfigure(1, weight=1)
+            self.preview_grid.columnconfigure(3, weight=0)
+        for label in self.value_labels.values():
+            label.configure(wraplength=wraplength)
+        self.conflict_label.configure(wraplength=max(wraplength + 70, 350))
+        self._layout_filters(columns=5 if mode == "wide" else 3)
+        self._configure_schedule_columns()
+        self._refresh_schedule_list()
+
+    def _layout_filters(self, columns: int) -> None:
+        for child in self.filter_bar.winfo_children():
+            child.grid_forget()
+        for column in range(columns):
+            self.filter_bar.columnconfigure(column, weight=1, uniform="filters")
+        for index, (label, combo) in enumerate(self.filter_controls):
+            row = (index // columns) * 2
+            column = index % columns
+            label.grid(row=row, column=column, sticky="w", padx=3, pady=(2, 0))
+            combo.grid(row=row + 1, column=column, sticky="ew", padx=3, pady=(0, 4))
+        action_row = ((len(self.filter_controls) - 1) // columns + 1) * 2
+        self.clear_filters_button.grid(row=action_row, column=0, sticky="w", padx=3, pady=(4, 0))
+        self.export_button.grid(
+            row=action_row, column=columns - 1, sticky="e", padx=3, pady=(4, 0),
+        )
+
+    def _configure_schedule_columns(self) -> None:
+        definitions = (COMPACT_SCHEDULE_COLUMNS
+                       if self._layout_mode == "compact" else WIDE_SCHEDULE_COLUMNS)
+        columns = tuple(column for column, _heading, _width in definitions)
+        self.schedule_tree.configure(columns=columns, displaycolumns=columns)
+        for column, heading, width in definitions:
+            self.schedule_tree.heading(column, text=heading)
+            self.schedule_tree.column(column, width=width, minwidth=60,
+                                      anchor="w", stretch=True)
 
     def _listbox(self, parent: tk.Widget) -> tk.Listbox:
         return tk.Listbox(
@@ -735,13 +899,21 @@ class Admin2App:
             if current not in options[key]:
                 self.filters[key].set(FILTER_ALL)
         self.schedule_tree.delete(*self.schedule_tree.get_children())
+        compact = self._layout_mode == "compact"
         for schedule in self._filtered_schedules():
-            self.schedule_tree.insert(
-                "", "end", iid=str(schedule.id),
-                values=(schedule.day, schedule.time_display, schedule.program, schedule.year,
-                        schedule.subject, schedule.subject_type, schedule.professor,
-                        schedule.room),
-            )
+            if compact:
+                values = (
+                    f"{schedule.day}\n{schedule.time_display}",
+                    f"{schedule.program}\n{schedule.year or 'No year'}",
+                    f"{schedule.subject}\n{schedule.subject_type}",
+                    f"{schedule.professor}\n{schedule.room}",
+                )
+            else:
+                values = (
+                    schedule.day, schedule.time_display, schedule.program, schedule.year,
+                    schedule.subject, schedule.subject_type, schedule.professor, schedule.room,
+                )
+            self.schedule_tree.insert("", "end", iid=str(schedule.id), values=values)
 
     def clear_filters(self) -> None:
         for variable in self.filters.values():
@@ -1044,6 +1216,100 @@ class Admin2App:
         self._update_conflict_warning()
 
     def export_schedule(self) -> None:
+        """Open the export modal: pick a professor for a tabulated PDF, or export all."""
+        schedules = self._all_schedules()
+        if not schedules:
+            self.show_notice("Nothing to export yet — add schedules first")
+            return
+        counts: dict[str, int] = {}
+        for schedule in schedules:
+            counts[schedule.professor] = counts.get(schedule.professor, 0) + 1
+        names = sorted(set(counts) | {p.name for p in self.database.load_professors()})
+        dialog, frame = self._modal("Export schedule", "470x540")
+        ttk.Label(frame, text="Export schedule",
+                  font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        ttk.Label(
+            frame, style="Muted.TLabel", wraplength=410,
+            text=("Pick a professor to export their tabulated PDF schedule, "
+                  "or export all schedules as a printable HTML table."),
+        ).pack(anchor="w", pady=(3, 10))
+        search_var = tk.StringVar()
+        search_entry = ttk.Entry(frame, textvariable=search_var)
+        search_entry.pack(fill="x")
+        listing = self._listbox(frame)
+        listing.configure(font=("Segoe UI", 10))
+        listing.pack(fill="both", expand=True, pady=(10, 12))
+
+        def professor_options() -> list[str]:
+            query = search_var.get().strip().lower()
+            return [f"{name}  —  {counts.get(name, 0)} classes"
+                    for name in names if query in name.lower()]
+
+        def refresh() -> None:
+            listing.delete(0, "end")
+            for option in professor_options():
+                listing.insert("end", option)
+
+        search_var.trace_add("write", lambda *_: refresh())
+        refresh()
+
+        def export_professor() -> None:
+            options = professor_options()
+            selection = listing.curselection()
+            if not selection:
+                self.show_notice("Select a professor first")
+                return
+            dialog.destroy()
+            self._export_professor_pdf(
+                options[selection[0]].rsplit("  —  ", 1)[0])
+
+        listing.bind("<Double-Button-1>", lambda _event: export_professor())
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x")
+
+        def export_all() -> None:
+            dialog.destroy()
+            self._export_full_html()
+
+        ttk.Button(buttons, text="⭳  All schedules (HTML)",
+                   command=export_all).pack(side="left")
+        ttk.Button(buttons, text="Cancel",
+                   command=dialog.destroy).pack(side="right", padx=(8, 0))
+        ttk.Button(buttons, text="Export PDF", style="Primary.TButton",
+                   command=export_professor).pack(side="right")
+
+    def _export_professor_pdf(self, professor_name: str) -> None:
+        schedules = [s for s in self._all_schedules()
+                     if s.professor == professor_name]
+        if not schedules:
+            self.show_notice(f"No schedules to export for {professor_name}")
+            return
+        department = self._professor_department(schedules)
+        path = filedialog.asksaveasfilename(
+            parent=self.root, defaultextension=".pdf",
+            initialfile=professor_pdf_filename(professor_name),
+            filetypes=[("PDF document", "*.pdf"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            export_professor_pdf(Path(path), schedules, professor_name,
+                                 department=department)
+        except (OSError, FPDFException) as error:
+            self.show_notice(f"Could not export: {error}")
+            return
+        self.log(f"Exported {len(schedules)} classes for {professor_name} to {path}")
+        self.show_notice(
+            f"Exported {professor_name}'s schedule ({len(schedules)} classes)")
+        webbrowser.open(Path(path).resolve().as_uri())
+
+    def _professor_department(self, schedules: list[Schedule]) -> str:
+        departments = {d.code: d.name for d in self.database.load_departments()}
+        codes = {s.department for s in schedules if s.department}
+        return " / ".join(sorted(departments.get(code, code) for code in codes))
+
+    def _export_full_html(self) -> None:
         schedules = self._filtered_schedules()
         if not schedules:
             self.show_notice("Nothing to export with the current filters")
@@ -1101,16 +1367,14 @@ class Admin2App:
 
     def show_notice(self, message: str) -> None:
         self.notice.set(message)
-        if not self.notice_label.winfo_ismapped():
-            self.notice_label.pack(fill="x", pady=(0, 10), before=self.summary_card.master)
+        if not self.notice_container.winfo_ismapped():
+            self.notice_container.pack(fill="x", pady=(0, 8), before=self.content)
         if self.notice_after_id:
             self.root.after_cancel(self.notice_after_id)
         self.notice_after_id = self.root.after(3000, self._hide_notice)
 
     def _hide_notice(self) -> None:
         self.notice.set("")
-        if self.notice_label.winfo_exists():
-            self.notice_label.pack_forget()
         self.notice_after_id = None
 
     def _apply_theme(self, theme_name: str) -> None:
