@@ -742,10 +742,10 @@ release/ui-update/
 
 | Artifact           |             Size | SHA-256                                                            |
 | ------------------ | ---------------: | ------------------------------------------------------------------ |
-| Admin 1 executable | 13,287,483 bytes | `c62de417e13b0f173040b22d7ebbaa2a9e0f9d515794ecec7915d468df497ea4` |
-| Admin 2 executable | 41,990,342 bytes | `a4a0b80fafba1a046efc082179ced1a50905db203c7833f17189d1e848db27cc` |
+| Admin 1 executable | 13,286,693 bytes | `13adac0730946ccf80e4f291b9c1370d52fd60b7911f90c0e8e79a5584b48220` |
+| Admin 2 executable | 41,990,698 bytes | `ae9a72705fd592ecc0913703c56c72cf7ddf81f155fbddf2365cbefc514f83a6` |
 
-Both are windowed Windows executables. The checksums identify the 2026-11-08 `ui-update` artifacts (sidebar navigation, curriculum export, the embedded application icon, Admin 1's `CODE - Name` department list with working program edit, and Admin 2's professor PDF export — Admin 2 is larger because `fpdf2` bundles Pillow and fonttools). Keep both applications pointed to the same database location when they are expected to share reference and scheduling data.
+Both are windowed Windows executables. The checksums identify the 2026-11-08 `ui-update` artifacts (sidebar navigation, curriculum export, the embedded application icon, Admin 1's `CODE - Name` department list with working program edit, Admin 2's professor PDF export, and hardened workbook XML parsing in both apps — Admin 2 is larger because `fpdf2` bundles Pillow and fonttools). Keep both applications pointed to the same database location when they are expected to share reference and scheduling data.
 
 > **Build portability:** the checked-in `.spec` files contain workstation-specific absolute paths. The relative commands above are the portable documentation path; regenerate or edit the specs before using them from another checkout.
 

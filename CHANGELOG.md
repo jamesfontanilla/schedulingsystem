@@ -2,6 +2,20 @@
 
 This changelog records notable changes and release verification for the scheduling system.
 
+## 2026-11-08 — Workbook XML parsing hardened against entity expansion
+
+A pre-commit security scan flagged the XLSX parsers for XML entity expansion (billion-laughs): both `admin1/scheduling_system/curriculum.py` and `admin2/admin2_app/schedule_import.py` parsed workbook parts (`sharedStrings.xml`, `workbook.xml`, relationships, worksheets) straight from the archive with `ElementTree.fromstring`.
+
+### Changes
+
+- Both parsers now parse through a `_safe_fromstring()` helper that rejects any workbook part declaring a DTD or entity (`<!DOCTYPE` / `<!ENTITY`) with the existing ValueError path, before handing the bytes to `ElementTree` — the same rejection treatment as a corrupt workbook. Genuine `.xlsx` parts never declare DTDs, so valid workbooks are unaffected.
+- New regression tests in both suites: a workbook whose `xl/workbook.xml` carries an entity DTD is rejected with "declares entities".
+
+### Verification
+
+- admin1: 58 run, 57 passed, 1 intentionally superseded skip; admin2: 60 passed (38 + 22) — Python 3.12.14.
+- Both executables rebuilt into `release/ui-update/` with the hardened parsers, smoke-tested, and re-checksummed in the README release table.
+
 ## 2026-11-08 — Admin 1 program-edit fix and department list labels
 
 ### Changes
