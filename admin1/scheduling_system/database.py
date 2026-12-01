@@ -6,6 +6,8 @@ import os
 import shutil
 import sqlite3
 import sys
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Literal, overload
 
@@ -27,8 +29,12 @@ class Database:
                 shutil.copy2(bundled_database, self.path)
         else:
             self.path = Path(__file__).with_name("scheduling.db")
-        self.connection = sqlite3.connect(self.path)
+        self.connection = sqlite3.connect(self.path, timeout=15.0)
         self.connection.row_factory = sqlite3.Row
+        self.connection.execute("PRAGMA busy_timeout = 15000")
+        if self.path != Path(":memory:"):
+            self.connection.execute("PRAGMA journal_mode = WAL")
+        self.connection.execute("PRAGMA foreign_keys = ON")
         self._create_schema()
 
     def _create_schema(self) -> None:
@@ -122,22 +128,52 @@ class Database:
             self.connection.execute(
                 "ALTER TABLE schedules ADD COLUMN room_floor TEXT NOT NULL DEFAULT ''"
             )
-        # Single bulk UPDATE with CASE/WHERE pattern for curriculum subject split migration
-        self.connection.execute(
-            """
-            UPDATE curricula
-            SET subject_code = CASE
-                    WHEN instr(subject, ' - ') > 0 THEN substr(subject, 1, instr(subject, ' - ') - 1)
-                    ELSE ''
-                END,
-                subject_name = CASE
-                    WHEN instr(subject, ' - ') > 0 THEN substr(subject, instr(subject, ' - ') + 3)
-                    ELSE subject
-                END
-            WHERE subject_code IS NULL
-            """
-        )
+        if self.connection.execute(
+            "SELECT 1 FROM curricula WHERE subject_code IS NULL LIMIT 1"
+        ).fetchone():
+            self.connection.execute(
+                """
+                UPDATE curricula
+                SET subject_code = CASE
+                        WHEN instr(subject, ' - ') > 0 THEN substr(subject, 1, instr(subject, ' - ') - 1)
+                        ELSE ''
+                    END,
+                    subject_name = CASE
+                        WHEN instr(subject, ' - ') > 0 THEN substr(subject, instr(subject, ' - ') + 3)
+                        ELSE subject
+                    END
+                WHERE subject_code IS NULL
+                """
+            )
         self.connection.commit()
+
+    def snapshot_to(self, target: Path) -> None:
+        """Atomically copy the current committed database, including WAL pages."""
+        target = target.resolve()
+        source = self.path.resolve() if self.path != Path(":memory:") else None
+        if source is not None and target == source:
+            raise ValueError("Snapshot target must differ from the open database")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+        )
+        os.close(descriptor)
+        temporary = Path(temporary_name)
+        destination: sqlite3.Connection | None = None
+        try:
+            destination = sqlite3.connect(temporary, timeout=15.0)
+            self.connection.backup(destination)
+            integrity = destination.execute("PRAGMA integrity_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise sqlite3.DatabaseError("Database snapshot failed its integrity check")
+            destination.close()
+            destination = None
+            os.link(temporary, target)
+        finally:
+            if destination is not None:
+                destination.close()
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
 
     @staticmethod
     def _split_subject(subject: str) -> tuple[str, str]:
@@ -252,7 +288,14 @@ class Database:
                 (department["id"], program),
             )
 
+    def _program_name_is_unique(self, program: str) -> bool:
+        return self.connection.execute(
+            "SELECT COUNT(*) FROM programs WHERE lower(trim(name)) = lower(trim(?))",
+            (program,),
+        ).fetchone()[0] == 1
+
     def rename_program(self, department_code: str, old_name: str, new_name: str) -> None:
+        update_blank_department = self._program_name_is_unique(old_name)
         with self.connection:
             self.connection.execute(
                 """
@@ -262,11 +305,19 @@ class Database:
                 (new_name, old_name, department_code),
             )
             self.connection.execute(
-                "UPDATE schedules SET program = ? WHERE program = ? AND department = ?",
-                (new_name, old_name, department_code),
+                """
+                UPDATE schedules SET program = ?
+                WHERE lower(trim(program)) = lower(trim(?))
+                  AND (
+                      lower(trim(department)) = lower(trim(?))
+                      OR (trim(department) = '' AND ?)
+                  )
+                """,
+                (new_name, old_name, department_code, update_blank_department),
             )
 
     def delete_program(self, department_code: str, program: str) -> None:
+        delete_blank_department = self._program_name_is_unique(program)
         with self.connection:
             self.connection.execute(
                 """
@@ -276,8 +327,15 @@ class Database:
                 (program, department_code),
             )
             self.connection.execute(
-                "DELETE FROM schedules WHERE program = ? AND department = ?",
-                (program, department_code),
+                """
+                DELETE FROM schedules
+                WHERE lower(trim(program)) = lower(trim(?))
+                  AND (
+                      lower(trim(department)) = lower(trim(?))
+                      OR (trim(department) = '' AND ?)
+                  )
+                """,
+                (program, department_code, delete_blank_department),
             )
 
     def load_program_summary(self, department_code: str, program: str) -> dict[str, int]:
@@ -314,6 +372,12 @@ class Database:
                 [(professor.id, program_id) for program_id in program_ids],
             )
 
+    def _professor_name_is_unique(self, name: str) -> bool:
+        return self.connection.execute(
+            "SELECT COUNT(*) FROM professors WHERE lower(trim(name)) = lower(trim(?))",
+            (name,),
+        ).fetchone()[0] == 1
+
     def update_professor(self, professor_id: int, professor: Professor) -> None:
         row = self.connection.execute(
             """
@@ -327,6 +391,20 @@ class Database:
         if row is None:
             raise ValueError("Professor does not exist")
         old_name = row["name"]
+        old_programs = {
+            (item["department"], item["program"])
+            for item in self.connection.execute(
+                """
+                SELECT d.code AS department, pr.name AS program
+                FROM professor_programs pp
+                JOIN programs pr ON pr.id = pp.program_id
+                JOIN departments d ON d.id = pr.department_id
+                WHERE pp.professor_id = ?
+                """,
+                (professor_id,),
+            ).fetchall()
+        }
+        update_blank_department = self._professor_name_is_unique(old_name)
         program_ids = self._resolve_program_ids(professor.programs)
         with self.connection:
             self.connection.execute(
@@ -341,15 +419,29 @@ class Database:
                 [(professor_id, program_id) for program_id in program_ids],
             )
             if old_name != professor.name:
-                self.connection.execute(
-                    """
-                    UPDATE schedules SET professor = ?
-                    WHERE professor = ? AND department = ?
-                    """,
-                    (professor.name, old_name, row["department"]),
-                )
+                for assigned_department, assigned_program in old_programs:
+                    self.connection.execute(
+                        """
+                        UPDATE schedules SET professor = ?
+                        WHERE lower(trim(professor)) = lower(trim(?))
+                          AND lower(trim(department)) = lower(trim(?))
+                          AND lower(trim(program)) = lower(trim(?))
+                        """,
+                        (professor.name, old_name, assigned_department, assigned_program),
+                    )
+                if update_blank_department:
+                    self.connection.execute(
+                        """
+                        UPDATE schedules SET professor = ?
+                        WHERE lower(trim(professor)) = lower(trim(?))
+                          AND trim(department) = ''
+                        """,
+                        (professor.name, old_name),
+                    )
 
-    def delete_professor(self, professor_id: int) -> None:
+    def delete_professor(self, professor_id: int | None) -> None:
+        if professor_id is None:
+            raise ValueError("Professor record has no database ID")
         row = self.connection.execute(
             """
             SELECT p.name, d.code AS department
@@ -359,18 +451,88 @@ class Database:
             """,
             (professor_id,),
         ).fetchone()
+        delete_blank_department = self._professor_name_is_unique(row["name"]) if row else False
+        assigned_programs = [] if row is None else self.connection.execute(
+            """
+            SELECT d.code AS department, pr.name AS program
+            FROM professor_programs pp
+            JOIN programs pr ON pr.id = pp.program_id
+            JOIN departments d ON d.id = pr.department_id
+            WHERE pp.professor_id = ?
+            """,
+            (professor_id,),
+        ).fetchall()
         with self.connection:
             if row:
-                self.connection.execute(
-                    """
-                    DELETE FROM schedules
-                    WHERE professor = ? AND department = ?
-                    """,
-                    (row["name"], row["department"]),
-                )
+                for assignment in assigned_programs:
+                    self.connection.execute(
+                        """
+                        DELETE FROM schedules
+                        WHERE lower(trim(professor)) = lower(trim(?))
+                          AND lower(trim(department)) = lower(trim(?))
+                          AND lower(trim(program)) = lower(trim(?))
+                        """,
+                        (row["name"], assignment["department"], assignment["program"]),
+                    )
+                if delete_blank_department:
+                    self.connection.execute(
+                        """
+                        DELETE FROM schedules
+                        WHERE lower(trim(professor)) = lower(trim(?))
+                          AND trim(department) = ''
+                        """,
+                        (row["name"],),
+                    )
             self.connection.execute(
                 "DELETE FROM professors WHERE id = ?", (professor_id,)
             )
+
+    def import_program_curriculum(
+        self,
+        department_code: str,
+        department_name: str,
+        program: str,
+        curriculum: dict[str, dict[str, list[str]]],
+    ) -> int:
+        """Create missing reference data and its curriculum in one transaction."""
+        records: list[tuple[str, str, str, str, str]] = []
+        seen: set[tuple[str, str, str]] = set()
+        for year, semesters in curriculum.items():
+            for semester, subjects in semesters.items():
+                for subject in subjects:
+                    key = (year, semester, subject)
+                    if key in seen:
+                        raise ValueError(
+                            f"'{subject}' appears more than once in {year} {semester}"
+                        )
+                    seen.add(key)
+                    records.append((year, semester, subject, *self._split_subject(subject)))
+        with self.connection:
+            department = self.connection.execute(
+                "SELECT id FROM departments WHERE code = ?", (department_code,)
+            ).fetchone()
+            if department is None:
+                cursor = self.connection.execute(
+                    "INSERT INTO departments (code, name) VALUES (?, ?)",
+                    (department_code, department_name),
+                )
+                department_id = cursor.lastrowid
+            else:
+                department_id = department["id"]
+            cursor = self.connection.execute(
+                "INSERT INTO programs (department_id, name) VALUES (?, ?)",
+                (department_id, program),
+            )
+            program_id = cursor.lastrowid
+            self.connection.executemany(
+                """
+                INSERT INTO curricula
+                    (program_id, year, semester, subject, subject_code, subject_name)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [(program_id, *record) for record in records],
+            )
+        return len(records)
 
     def replace_curriculum(
         self, program: str, department: str, curriculum: dict[str, dict[str, list[str]]]
@@ -502,7 +664,9 @@ class Database:
             for year in ("1st", "2nd", "3rd", "4th")
         }
         for row in rows:
-            curriculum[row["year"]][row["semester"]].append(
+            year = row["year"]
+            semester = row["semester"]
+            curriculum.setdefault(year, {}).setdefault(semester, []).append(
                 self._format_subject(row["subject_code"], row["subject_name"])
             )
         return curriculum
@@ -547,6 +711,24 @@ class Database:
                 raise ValueError(
                     "Subject not found in this curriculum; it may have changed. "
                     "Reopen the subject and try again."
+                )
+            if old_subject != new_subject:
+                self.connection.execute(
+                    """
+                    UPDATE schedules SET subject = ?
+                    WHERE lower(trim(subject)) = lower(trim(?))
+                      AND lower(trim(program)) = lower(trim(?))
+                      AND (
+                          lower(trim(department)) = lower(trim(?))
+                          OR (trim(department) = '' AND ?)
+                      )
+                      AND lower(trim(year)) = lower(trim(?))
+                      AND lower(trim(semester)) = lower(trim(?))
+                    """,
+                    (
+                        new_subject, old_subject, program, department,
+                        self._program_name_is_unique(program), year, semester,
+                    ),
                 )
 
     DAY_ORDER = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -623,8 +805,9 @@ class Database:
         return [c for c in candidates if self.schedules_conflict(c, schedule)]
 
     def update_schedule(self, schedule: Schedule) -> None:
-        self._validate_schedule(schedule)
         with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self._validate_schedule(schedule)
             self.connection.execute(
                 """
                 UPDATE schedules
@@ -645,9 +828,8 @@ class Database:
             ).fetchone()[0] == 0:
                 raise ValueError("Schedule does not exist")
 
-    @classmethod
-    def _validate_schedule(cls, schedule: Schedule) -> None:
-        if schedule.day not in cls.DAY_ORDER:
+    def _validate_schedule(self, schedule: Schedule) -> None:
+        if schedule.day not in self.DAY_ORDER:
             raise ValueError("Invalid schedule day")
         if schedule.subject_type not in {"Lecture", "Laboratory"}:
             raise ValueError("Invalid subject type")
@@ -656,22 +838,66 @@ class Database:
         if not all(value.strip() for value in (schedule.program, schedule.subject, schedule.professor)):
             raise ValueError("Schedule fields cannot be empty")
 
-    def add_schedule(self, schedule: Schedule) -> None:
-        self._validate_schedule(schedule)
+        has_reference_data = self.connection.execute(
+            """
+            SELECT EXISTS(SELECT 1 FROM programs)
+                OR EXISTS(SELECT 1 FROM professors)
+            """
+        ).fetchone()[0]
+        if not has_reference_data:
+            return
+        if not schedule.department:
+            raise ValueError("Schedule department does not exist")
+        program = self.connection.execute(
+            """
+            SELECT 1 FROM programs pr
+            JOIN departments d ON d.id = pr.department_id
+            WHERE d.code = ? AND pr.name = ?
+            """,
+            (schedule.department, schedule.program),
+        ).fetchone()
+        if program is None:
+            raise ValueError("Schedule program does not exist")
+        professor = self.connection.execute(
+            """
+            SELECT 1 FROM professors p
+            JOIN professor_programs pp ON pp.professor_id = p.id
+            JOIN programs pr ON pr.id = pp.program_id
+            JOIN departments d ON d.id = pr.department_id
+            WHERE lower(trim(p.name)) = lower(trim(?))
+              AND d.code = ? AND pr.name = ?
+            """,
+            (schedule.professor, schedule.department, schedule.program),
+        ).fetchone()
+        if professor is None:
+            raise ValueError("Schedule professor does not exist")
+
+    def add_schedules(self, schedules: list[Schedule]) -> None:
+        """Validate and insert a batch in one write transaction."""
+        inserted_ids: list[int] = []
         with self.connection:
-            cursor = self.connection.execute(
-                """
-                INSERT INTO schedules
-                    (department, program, year, semester, subject, subject_type,
-                     professor, room, room_building, room_floor, day, start_minutes, end_minutes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (schedule.department, schedule.program, schedule.year, schedule.semester,
-                 schedule.subject, schedule.subject_type, schedule.professor,
-                schedule.room, schedule.room_building, schedule.room_floor,
-                schedule.day, schedule.start_minutes, schedule.end_minutes),
-            )
-            schedule.id = cursor.lastrowid
+            self.connection.execute("BEGIN IMMEDIATE")
+            for schedule in schedules:
+                self._validate_schedule(schedule)
+            for schedule in schedules:
+                cursor = self.connection.execute(
+                    """
+                    INSERT INTO schedules
+                        (department, program, year, semester, subject, subject_type,
+                         professor, room, room_building, room_floor, day, start_minutes, end_minutes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (schedule.department, schedule.program, schedule.year, schedule.semester,
+                     schedule.subject, schedule.subject_type, schedule.professor,
+                     schedule.room, schedule.room_building, schedule.room_floor,
+                     schedule.day, schedule.start_minutes, schedule.end_minutes),
+                )
+                inserted_ids.append(cursor.lastrowid)
+        for schedule, schedule_id in zip(schedules, inserted_ids, strict=True):
+            schedule.id = schedule_id
+
+    def add_schedule(self, schedule: Schedule) -> None:
+        self.add_schedules([schedule])
 
     @overload
     def load_schedules(self, as_dict: Literal[False] = False) -> list[Schedule]:
@@ -736,9 +962,29 @@ class Database:
 
     def delete_room(self, building: str, floor: str, room: str) -> None:
         with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            referenced = self.connection.execute(
+                """
+                SELECT 1 FROM schedules
+                WHERE lower(trim(room)) = lower(trim(?))
+                  AND (
+                      trim(room_building, char(9) || char(10) || char(13) || ' ') = ''
+                      OR lower(trim(room_building)) = lower(trim(?))
+                  )
+                  AND (
+                      trim(room_floor, char(9) || char(10) || char(13) || ' ') = ''
+                      OR lower(trim(room_floor)) = lower(trim(?))
+                  )
+                LIMIT 1
+                """,
+                (room, building, floor),
+            ).fetchone()
+            if referenced:
+                raise ValueError("Room is used by one or more schedules")
             self.connection.execute(
                 "DELETE FROM rooms WHERE building = ? AND floor = ? AND room = ?",
                 (building, floor, room),
             )
+
     def close(self) -> None:
         self.connection.close()

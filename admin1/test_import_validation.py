@@ -14,8 +14,9 @@ from zipfile import ZipFile
 
 from scheduling_system.curriculum import read_xlsx, write_xlsx
 from scheduling_system.database import Database
-from scheduling_system.models import Department, Professor
+from scheduling_system.models import Department, Professor, Schedule
 from scheduling_system.ui import SchedulingApp
+from scheduling_system.workbook_security import MAX_WORKBOOK_PART_BYTES
 
 XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -424,6 +425,63 @@ class BugFixRegressionTests(unittest.TestCase):
                 read_xlsx(path)
         self.assertIn("declares entities", str(raised.exception))
 
+    def test_utf16_entity_declaration_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "utf16-entity.xlsx"
+            write_workbook(path, sheet_xml([HEADERS_ROW]))
+            hostile = (
+                '<?xml version="1.0" encoding="UTF-16"?>'
+                '<!DOCTYPE workbook [<!ENTITY laugh "ha">]>'
+                f'<workbook xmlns="{MAIN_NS}"><sheets/></workbook>'
+            ).encode("utf-16")
+            with ZipFile(path, "a") as workbook:
+                workbook.writestr("xl/workbook.xml", hostile)
+            with self.assertRaises(ValueError) as raised:
+                read_xlsx(path)
+        self.assertIn("declares entities", str(raised.exception))
+
+    def test_bomless_utf16_entity_declaration_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bomless-utf16-entity.xlsx"
+            write_workbook(path, sheet_xml([HEADERS_ROW]))
+            hostile = (
+                '<!DOCTYPE workbook [<!ENTITY laugh "EXPANDED">]>'
+                f'<workbook xmlns="{MAIN_NS}"><sheets><sheet>&laugh;</sheet></sheets></workbook>'
+            ).encode("utf-16-le")
+            with ZipFile(path, "a") as workbook:
+                workbook.writestr("xl/workbook.xml", hostile)
+            with self.assertRaises(ValueError) as raised:
+                read_xlsx(path)
+        self.assertIn("declares entities", str(raised.exception))
+
+    def test_fake_encoding_declaration_in_comment_cannot_bypass_entity_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "spoofed-encoding.xlsx"
+            write_workbook(path, sheet_xml([HEADERS_ROW]))
+            hostile = (
+                '<!-- <?xml version="1.0" encoding="utf-16le"?> -->'
+                '<!DOCTYPE workbook [<!ENTITY laugh "EXPANDED">]>'
+                f'<workbook xmlns="{MAIN_NS}"><sheets><sheet>&laugh;</sheet></sheets></workbook>'
+            ).encode("utf-8")
+            with ZipFile(path, "a") as workbook:
+                workbook.writestr("xl/workbook.xml", hostile)
+            with self.assertRaises(ValueError) as raised:
+                read_xlsx(path)
+        self.assertIn("declares entities", str(raised.exception))
+
+    def test_oversized_workbook_part_is_rejected_before_read(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "oversized.xlsx"
+            write_workbook(path, sheet_xml([HEADERS_ROW]))
+            with ZipFile(path, "a") as workbook:
+                workbook.writestr(
+                    "xl/workbook.xml",
+                    b" " * (MAX_WORKBOOK_PART_BYTES + 1),
+                )
+            with self.assertRaises(ValueError) as raised:
+                read_xlsx(path)
+        self.assertIn("exceeds the 20 MB limit", str(raised.exception))
+
     def test_corrupt_shared_string_reference_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "corrupt.xlsx"
@@ -435,6 +493,71 @@ class BugFixRegressionTests(unittest.TestCase):
             with self.assertRaises(ValueError) as raised:
                 read_xlsx(path)
         self.assertIn("invalid shared string reference", str(raised.exception))
+
+    def test_subject_rename_cascades_to_matching_schedules(self) -> None:
+        schedule = Schedule(
+            department="COE", program="BS CpE", year="1st Year", semester="1st Sem",
+            subject="CS101 - Programming 1", subject_type="Lecture",
+            professor="Jane Doe", day="Monday", start_minutes=420, end_minutes=480,
+        )
+        self.db.add_schedule(schedule)
+        self.db.update_subject(
+            "BS CpE", "COE", "1st Year", "1st Sem",
+            "CS101 - Programming 1", "CS111", "Programming Fundamentals",
+        )
+        self.assertEqual(
+            self.db.load_schedules()[0].subject,
+            "CS111 - Programming Fundamentals",
+        )
+
+    def test_subject_rename_updates_unambiguous_legacy_row(self) -> None:
+        self.db.connection.execute(
+            """
+            INSERT INTO schedules
+                (department, program, year, semester, subject, subject_type,
+                 professor, day, start_minutes, end_minutes)
+            VALUES ('', ' bs cpe ', ' 1st year ', ' 1st sem ',
+                    ' cs101 - programming 1 ', 'Lecture', 'Jane Doe',
+                    'Monday', 420, 480)
+            """
+        )
+        self.db.connection.commit()
+        self.db.update_subject(
+            "BS CpE", "COE", "1st Year", "1st Sem",
+            "CS101 - Programming 1", "CS111", "Programming Fundamentals",
+        )
+        self.assertEqual(
+            self.db.load_schedules()[0].subject,
+            "CS111 - Programming Fundamentals",
+        )
+
+    def test_noncanonical_curriculum_period_does_not_crash_load(self) -> None:
+        program_id = self.db.connection.execute(
+            "SELECT id FROM programs WHERE name = 'BS CpE'"
+        ).fetchone()[0]
+        self.db.connection.execute(
+            """
+            INSERT INTO curricula
+                (program_id, year, semester, subject, subject_code, subject_name)
+            VALUES (?, '5th Year', 'Summer', 'CS500 - Capstone', 'CS500', 'Capstone')
+            """,
+            (program_id,),
+        )
+        self.db.connection.commit()
+        curriculum = self.db.load_curriculum("BS CpE", "COE")
+        self.assertEqual(curriculum["5th Year"]["Summer"], ["CS500 - Capstone"])
+
+    def test_professor_without_database_id_is_not_deleted(self) -> None:
+        self.app.show_notice = Mock()
+        self.app.selected_department.set("COE")
+        self.app.professors[0].id = None
+        self.app._refresh_board()
+        self.app.professor_list.selection_set(0)
+        self.app.delete_selected_professor()
+        self.assertEqual([professor.name for professor in self.db.load_professors()], ["Jane Doe"])
+        self.app.show_notice.assert_called_once_with(
+            "Could not delete professor: the record has no database ID"
+        )
 
     def test_stale_subject_edit_raises_and_changes_nothing(self) -> None:
         with self.assertRaises(ValueError) as raised:

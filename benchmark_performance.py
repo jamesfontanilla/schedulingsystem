@@ -23,8 +23,8 @@ _ADMIN1 = Path(__file__).resolve().parent / "admin1"
 if _ADMIN1.is_dir() and str(_ADMIN1) not in sys.path:
     sys.path.insert(0, str(_ADMIN1))
 
-from scheduling_system.database import Database
-from scheduling_system.models import Department, Professor, Schedule
+from scheduling_system.database import Database # type: ignore
+from scheduling_system.models import Department, Professor, Schedule # type: ignore
 
 
 def populate_benchmark_db(db: Database, schedule_count: int) -> tuple[list[Schedule], Schedule, Schedule]:

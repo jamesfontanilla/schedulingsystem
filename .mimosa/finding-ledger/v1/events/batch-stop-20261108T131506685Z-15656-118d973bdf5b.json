@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20261108T131506685Z-15656-118d973bdf5b",
+  "runId": "20261108T131506685Z-15656-118d973bdf5b",
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "b57bc51831a07971b100eb1c6f0c5462b5f34a8e",
+  "diffHash": "1e465cfc367e549fba874d1f8448522fc53d80be0e918d9bad9ffd66aab132d2",
+  "rulesVersion": "unavailable",
+  "sessionHash": "b516f9322125d226e1f860c1a83d9c03b628c44342991cb92d648effee142b54",
+  "reportRef": ".mimosa/reports/task-review-sess_58c46e4e-229c-4128-801d-2f9e20312ff2-20261108T131506685Z-15656-118d973bdf5b.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "admin2/admin2_app/schedule_import.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin1/scheduling_system/curriculum.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin2/test_schedule_lib.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin1/test_import_validation.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-11-08T13:15:07.367Z"
+}

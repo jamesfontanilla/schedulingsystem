@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20261117T050413566Z-17996-0b3ac68ffdc4",
+  "runId": "20261117T050413566Z-17996-0b3ac68ffdc4",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "project_check_failed",
+        "stage": "supply-chain-check",
+        "target": ".",
+        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "b57bc51831a07971b100eb1c6f0c5462b5f34a8e",
+  "diffHash": "129e426875d2f63fbdf3606371ef18ae99d83ebb64573874e07ce19724e01450",
+  "rulesVersion": "unavailable",
+  "sessionHash": "d561244215a6511c2a84876b30fb9e0e834459658319469145292c99ea87330b",
+  "reportRef": ".mimosa/reports/task-review-sess_2a768b1f-449b-4f42-89f3-c143004e5cb5-20261117T050413566Z-17996-0b3ac68ffdc4.json",
+  "events": [],
+  "observedFindingIds": [
+    "mimosa-7d482e1229ac885b589662c4"
+  ],
+  "verifiedFiles": [
+    {
+      "file": "admin1/scheduling_system/database.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin2/test_schedule_lib.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "authentication.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "test_authentication.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin1/scheduling_system/ui.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin2/admin2_app/ui.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin1/scheduling_system/workbook_security.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin1/test_import_validation.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin1/test_database_config.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "admin2/test_admin2.py",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-11-17T05:04:14.175Z"
+}

@@ -1,0 +1,10 @@
+{
+  "extraPaths": [
+    "../admin1",
+    "../admin2",
+    ".."
+  ],
+  "include": [
+    "main.py"
+  ]
+}

@@ -209,23 +209,39 @@ class SchedulingApp:
     def _move_database(self, directory: Path) -> None:
         target = directory / "scheduling.db"
         current = self.database.path
-        if target == current:
+        if target.resolve() == current.resolve():
             self.show_notice("The database is already stored in that folder")
             return
-        created = not target.exists()
+        copied = not target.exists()
+        previous_pointer = self.database.get_setting("database_path")
+        moved: Database | None = None
         try:
-            self.database.set_setting("database_path", str(target))
-            self.database.close()
-            if not directory.exists():
-                directory.mkdir(parents=True)
+            if copied:
+                self.database.snapshot_to(target)
             moved = Database(target)
-        except (OSError, sqlite3.Error) as error:
-            self.show_notice(f"Could not create the database: {error}")
-            self.database = Database(current)
-            self.database.set_setting("database_path", str(current))
+            moved.set_setting("database_path", str(target))
+            self.database.set_setting("database_path", str(target))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            if moved is not None:
+                try:
+                    moved.close()
+                except sqlite3.Error:
+                    pass
+            try:
+                if previous_pointer is None:
+                    with self.database.connection:
+                        self.database.connection.execute(
+                            "DELETE FROM settings WHERE key = 'database_path'"
+                        )
+                else:
+                    self.database.set_setting("database_path", previous_pointer)
+            except sqlite3.Error:
+                pass
+            self.show_notice(f"Could not move the database: {error}")
             return
+        self.database.close()
+        assert moved is not None
         self.database = moved
-        self.database.set_setting("database_path", str(target))
         self.departments = self.database.load_departments()
         self.professors = self.database.load_professors()
         self.selected_department.set("")
@@ -233,8 +249,8 @@ class SchedulingApp:
         self._apply_theme(self.database.get_setting("theme") or "light")
         if hasattr(self, "database_path_label") and self.database_path_label.winfo_exists():
             self.database_path_label.configure(text=str(target))
-        if created:
-            self.show_notice(f"New database created in {directory}")
+        if copied:
+            self.show_notice(f"Database moved with all data to {directory}")
         else:
             self.show_notice(f"Using existing database in {directory}")
 
@@ -1055,11 +1071,8 @@ class SchedulingApp:
             return
         try:
             curriculum = read_xlsx(Path(path))
-            if existing_department is None:
-                self.database.add_department(Department(department_code, department_name))
-            self.database.add_program(department_code, program_name)
-            total = self.database.replace_curriculum(
-                program_name, department_code, curriculum,
+            total = self.database.import_program_curriculum(
+                department_code, department_name, program_name, curriculum,
             )
         except (OSError, KeyError, ValueError, TypeError, sqlite3.Error,
                 ElementTree.ParseError) as error:
@@ -1546,6 +1559,9 @@ class SchedulingApp:
         if not selection:
             return
         professor = self._visible_professors()[selection[0]]
+        if professor.id is None:
+            self.show_notice("Could not delete professor: the record has no database ID")
+            return
         assignments = len(professor.programs)
         if not messagebox.askyesno(
             "Delete professor",
@@ -1558,7 +1574,7 @@ class SchedulingApp:
             return
         try:
             self.database.delete_professor(professor.id)
-        except sqlite3.Error as error:
+        except (sqlite3.Error, ValueError) as error:
             self.show_notice(f"Could not delete professor: {error}")
             return
         self.professors = self.database.load_professors()

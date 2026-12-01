@@ -1,27 +1,11 @@
 {
   "schema_version": "mimosa-task-review/v2",
-  "run_id": "20261108T105019443Z-6948-ace3ccc859ba",
-  "run_status": "inconclusive",
-  "errors": [
-    {
-      "stage": "scan",
-      "target": "admin2/admin2_app/professor_pdf.py",
-      "reason": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT"
-    },
-    {
-      "stage": "scan",
-      "target": "admin2/admin2_app/ui.py",
-      "reason": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT"
-    },
-    {
-      "stage": "scan",
-      "target": "admin2/test_admin2.py",
-      "reason": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT"
-    }
-  ],
+  "run_id": "20261108T131506685Z-15656-118d973bdf5b",
+  "run_status": "completed",
+  "errors": [],
   "coverage": {
     "schema_version": "mimosa-hook-coverage/v1",
-    "status": "partial",
+    "status": "complete",
     "scope": "hook_observed_diff",
     "baseline": {
       "complete": true,
@@ -30,28 +14,28 @@
       "truncated": false,
       "enumeration_error_count": 0,
       "snapshot_error_count": 0,
-      "compensated_target_count": 3
+      "compensated_target_count": 4
     },
     "change_tracking": {
-      "touched_observed": 3,
-      "touched_retained": 3,
+      "touched_observed": 4,
+      "touched_retained": 4,
       "truncated": false,
-      "bash_mutation": true,
-      "bash_discovered": 3,
+      "bash_mutation": false,
+      "bash_discovered": 0,
       "bash_discovery_limit": 80,
       "bash_discovery_truncated": false
     },
     "candidates": {
-      "eligible_files": 3,
-      "selected_files": 3,
+      "eligible_files": 4,
+      "selected_files": 4,
       "limit": 20,
       "truncated": false
     },
     "scanning": {
-      "required_files": 3,
-      "scanned_files": 0,
+      "required_files": 4,
+      "scanned_files": 4,
       "skipped_files": 0,
-      "failed_files": 3,
+      "failed_files": 0,
       "project_checks_required": 0,
       "project_checks_completed": 0
     },
@@ -61,121 +45,102 @@
       "detail_limit": 3,
       "truncated": false
     },
-    "reason_counts": {
-      "scanner_failed": 3,
-      "project_check_failed": 3
-    },
-    "reasons": [
-      {
-        "code": "scanner_failed",
-        "stage": "scan",
-        "target": "admin2/admin2_app/professor_pdf.py",
-        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "affects_completion": true
-      },
-      {
-        "code": "scanner_failed",
-        "stage": "scan",
-        "target": "admin2/admin2_app/ui.py",
-        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "affects_completion": true
-      },
-      {
-        "code": "scanner_failed",
-        "stage": "scan",
-        "target": "admin2/test_admin2.py",
-        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "affects_completion": true
-      },
-      {
-        "code": "project_check_failed",
-        "stage": "scan",
-        "target": "admin2/admin2_app/professor_pdf.py",
-        "detail": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "affects_completion": true
-      },
-      {
-        "code": "project_check_failed",
-        "stage": "scan",
-        "target": "admin2/admin2_app/ui.py",
-        "detail": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "affects_completion": true
-      },
-      {
-        "code": "project_check_failed",
-        "stage": "scan",
-        "target": "admin2/test_admin2.py",
-        "detail": "scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
-        "affects_completion": true
-      }
-    ],
+    "reason_counts": {},
+    "reasons": [],
     "reasons_truncated": false
   },
-  "generated_at": "2026-11-08T10:50:19.443Z",
+  "generated_at": "2026-11-08T13:15:06.685Z",
   "session_id": "sess_58c46e4e-229c-4128-801d-2f9e20312ff2",
   "target": ".",
-  "revision": "4dbf2141659d65d3ed4a13a63961902d0c1e2e7e",
+  "revision": "b57bc51831a07971b100eb1c6f0c5462b5f34a8e",
   "rules_version": "unavailable",
-  "diff_hash": "1c53e8d1734b0bd71243d6bc9b57a1946c4ef34ac47ea84a6aab582e7a9a775b",
+  "diff_hash": "1e465cfc367e549fba874d1f8448522fc53d80be0e918d9bad9ffd66aab132d2",
   "diff": {
     "algorithm": "sha256",
-    "changed_file_count": 3,
+    "changed_file_count": 4,
     "changed_files": [
       {
-        "file": "admin2/admin2_app/professor_pdf.py",
+        "file": "admin1/scheduling_system/curriculum.py",
         "ranges": [
           {
-            "start": 1,
-            "end": 90
+            "start": 18,
+            "end": 28
+          },
+          {
+            "start": 41,
+            "end": 41
+          },
+          {
+            "start": 46,
+            "end": 46
+          },
+          {
+            "start": 51,
+            "end": 51
+          },
+          {
+            "start": 62,
+            "end": 62
           }
         ],
-        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "after_hash": "bdb81347f78827b0bc7b8309a0e240d84faa8c879baab1a0c8ff6b0c8fba2203"
+        "before_hash": "76edfd754c6418d78ca5efde106242ab3a3ba2941901c2f05b54958fa1551ff8",
+        "after_hash": "c030a0a95ac6ec015a7d5cb1a70aae8a6a94c055e7eae74448173b1cb79e768e"
       },
       {
-        "file": "admin2/admin2_app/ui.py",
+        "file": "admin1/test_import_validation.py",
         "ranges": [
           {
-            "start": 15,
-            "end": 19
-          },
-          {
-            "start": 1219,
-            "end": 1312
+            "start": 408,
+            "end": 426
           }
         ],
-        "before_hash": "66c5102bedae2b44b6d4bd324157d9a70e70ebf092194488e229d92b1d236890",
-        "after_hash": "d642551f03a695bcc04668859dcdf48cad0847f789c9efdc0869b5989c1bf199"
+        "before_hash": "3c1eacf300cbfc48b4d974e0b8094314d0376449b4e8ad9df014fb43c42aef16",
+        "after_hash": "86d282778afc2c6739bfd34717d552dbed4983d8dd2a087182258af5ed331fa0"
       },
       {
-        "file": "admin2/test_admin2.py",
+        "file": "admin2/admin2_app/schedule_import.py",
         "ranges": [
           {
-            "start": 14,
-            "end": 14
+            "start": 40,
+            "end": 50
           },
           {
-            "start": 611,
-            "end": 611
+            "start": 121,
+            "end": 121
           },
           {
-            "start": 627,
-            "end": 627
+            "start": 126,
+            "end": 126
           },
           {
-            "start": 632,
-            "end": 726
+            "start": 131,
+            "end": 131
+          },
+          {
+            "start": 142,
+            "end": 142
           }
         ],
-        "before_hash": "be7f32dfdb1f3a0ddd2242f0014e9492abd769d833608253e665020039d385bc",
-        "after_hash": "c0778811d3529131eada5ddb06f396e6a6213670c98365adb7ef0d68264f6d36"
+        "before_hash": "9ea0879d9eda92f7e44299d964dec044348641e1b3304175fb242fb64f7e8a88",
+        "after_hash": "dbb287c48fda4ee3633e93c2f03a5e36c484435821a5eac89c934f92fc6af148"
+      },
+      {
+        "file": "admin2/test_schedule_lib.py",
+        "ranges": [
+          {
+            "start": 179,
+            "end": 190
+          }
+        ],
+        "before_hash": "318e6a7ae1d2705b1a8f0c21d363d210e9a04a21566263d78cb8817f02b47be5",
+        "after_hash": "1a4f8c1607e671a7b5a28f62329fdd61b6d5f940e4189f8e51e2f25f247ade46"
       }
     ]
   },
   "timing": {
-    "started_at": "2026-11-08T10:50:15.730Z",
-    "completed_at": "2026-11-08T10:50:19.443Z",
-    "duration_ms": 3713,
+    "started_at": "2026-11-08T13:15:04.984Z",
+    "completed_at": "2026-11-08T13:15:06.685Z",
+    "duration_ms": 1701,
     "measurement": "hook_wall_clock"
   },
   "tokens": {
@@ -189,11 +154,11 @@
     "schemaVersion": "mimosa-gate-telemetry/v1",
     "profile": "gate",
     "operation": "Stop",
-    "outcome": "partial/INCONCLUSIVE",
-    "latencyMs": 3713,
-    "peakMemoryBytes": 106254336,
+    "outcome": "complete",
+    "latencyMs": 1701,
+    "peakMemoryBytes": 145031168,
     "memoryMeasurement": "max-observed-process-rss",
-    "scannedFiles": 0,
+    "scannedFiles": 4,
     "cache": {
       "hits": 0,
       "misses": 0,
@@ -218,8 +183,8 @@
   "finding_events": [],
   "findings": [],
   "artifacts": {
-    "immutable_report": ".mimosa/reports/task-review-sess_58c46e4e-229c-4128-801d-2f9e20312ff2-20261108T105019443Z-6948-ace3ccc859ba.json",
+    "immutable_report": ".mimosa/reports/task-review-sess_58c46e4e-229c-4128-801d-2f9e20312ff2-20261108T131506685Z-15656-118d973bdf5b.json",
     "latest_report": ".mimosa/reports/task-review-sess_58c46e4e-229c-4128-801d-2f9e20312ff2.json",
-    "history_summary": ".mimosa/history/run-20261108T105019443Z-6948-ace3ccc859ba.json"
+    "history_summary": ".mimosa/history/run-20261108T131506685Z-15656-118d973bdf5b.json"
   }
 }

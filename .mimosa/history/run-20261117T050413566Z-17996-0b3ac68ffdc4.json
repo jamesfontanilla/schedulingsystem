@@ -1,0 +1,38 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20261117T050413566Z-17996-0b3ac68ffdc4",
+  "runStatus": "inconclusive",
+  "errors": [
+    "supply-chain-check:.: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT"
+  ],
+  "target": ".",
+  "revision": "b57bc51831a07971b100eb1c6f0c5462b5f34a8e",
+  "diffHash": "129e426875d2f63fbdf3606371ef18ae99d83ebb64573874e07ce19724e01450",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-11-17T05:04:13.566Z",
+  "timing": {
+    "startedAt": "2026-11-17T05:04:10.818Z",
+    "completedAt": "2026-11-17T05:04:13.566Z",
+    "durationMs": 2748
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "project_check_failed": 1
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_2a768b1f-449b-4f42-89f3-c143004e5cb5-20261117T050413566Z-17996-0b3ac68ffdc4.json"
+}

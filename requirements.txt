@@ -1,0 +1,4 @@
+fpdf2==2.9.0
+fonttools==4.68.0
+Pillow==13.0.0
+defusedxml==0.7.1

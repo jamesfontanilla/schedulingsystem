@@ -2,6 +2,80 @@
 
 This changelog records notable changes and release verification for the scheduling system.
 
+## 2026-11-17 — First-run username contrast fix
+
+- Fixed the disabled username entry in both first-run setup dialogs: its background is now explicitly dark (`#292626`) and its text remains light (`#e8e6e3`). Tk's default disabled background previously rendered a light field behind light text.
+- Added a Tk UI regression test that opens both application setup dialogs, checks the real disabled username colors against the password field, and closes without creating credentials.
+- Python 3.12.14 authentication suite: **11 tests passed**, including the new contrast regression. No database or credential behavior changed.
+- Both Windows executables rebuilt successfully with PyInstaller 6.22.3. Packaged authentication code includes the explicit disabled background and foreground colors.
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `release/ui-update/Admin1.exe` | 13,873,458 bytes | `bc96629195e509070b88c315694cfb4c800ebb53129aba00b80d4056d5aba671` |
+| `release/ui-update/Admin2.exe` | 42,105,355 bytes | `43a8e7aae96cbcef816f36b95d3101d6b0e29ea1cae097be29fd7f02b2157cf8` |
+
+## 2026-11-17 — Security, concurrency, and data-integrity release
+
+This release remediates the 2026-11-17 security/bug audit and rebuilds both Windows applications from the pinned Python 3.12 toolchain.
+
+### Authentication security
+
+- Removed the compiled plaintext `admin1`/`admin2` default passwords. Each application now opens a first-run setup dialog and requires its administrator to create a password of at least 12 characters.
+- Credentials are stored outside the executable at `%LOCALAPPDATA%\SchoolScheduling\credentials\<application>.json` as PBKDF2-HMAC-SHA256 digests with random 16-byte salts and 600,000 iterations; first-run writes use a temporary file and atomic no-clobber installation.
+- Credential parsing fails closed for corrupt files, unsupported versions/algorithms, unsafe iteration counts, malformed Base64, short salts, or invalid digest lengths.
+- First-run credential creation uses atomic no-clobber installation, so concurrent setup processes cannot silently replace one another's administrator password.
+
+### Workbook and export security
+
+- Added the shared `scheduling_system/workbook_security.py` layer for Admin 1 and Admin 2 XLSX readers.
+- Every parsed workbook XML member is rejected before decompression when its declared size exceeds 20 MB and is also read with a 20 MB + 1 bounded stream read.
+- DTD/entity handling now uses pinned `defusedxml==0.7.1` with DTD, entity, and external-reference parsing disabled, including for BOM-less UTF-16 and spoofed-encoding payloads.
+- Escaped Admin 2's active-filter summary before writing the printable HTML export; schedule cells were already escaped.
+- Confirmed no remaining direct `ZipFile.read()` bypass in either workbook importer and no embedded default password in source/build inputs.
+
+### SQLite concurrency and integrity
+
+- File-backed databases now enable WAL journal mode, a 15-second connect/busy timeout, and per-connection foreign-key enforcement.
+- The curriculum subject-split migration first checks for an eligible null row; completed databases no longer run an unconditional startup `UPDATE` or acquire its write lock.
+- Added `Database.snapshot_to()` using SQLite online backup, `PRAGMA integrity_check`, a destination-side temporary file, and atomic no-clobber installation. Moving either app to a new empty folder now preserves all current data—including committed WAL pages—instead of creating an empty database. Existing or concurrently created target databases are never overwritten.
+- Schedule workbook rows are staged, validated, and inserted through `add_schedules()` in one transaction. A validation, lock, or constraint error saves none of the accepted batch.
+- First-time department/program/curriculum import is now one transaction, so parse/duplicate/insert failures cannot leave orphan reference rows.
+
+### Reference and correctness fixes
+
+- Schedule writes revalidate program and professor-program assignments inside the same `BEGIN IMMEDIATE` transaction as the write, closing stale-dialog/concurrent-edit orphan creation while retaining workbook bootstrap behavior for a truly empty reference database.
+- Cross-department professor assignments are validated and cascaded through `professor_programs`; ambiguous legacy rows with blank departments are intentionally left unchanged rather than being attributed to the wrong department.
+- Program/professor rename/delete propagation uses normalized, department/program-scoped matches; unambiguous legacy blank-department rows are migrated, while ambiguous rows are preserved for manual reconciliation.
+- Subject renames propagate to matching schedule rows by program, department, year, semester, and old subject.
+- Room deletion is blocked inside a `BEGIN IMMEDIATE` transaction while any schedule references that room/location, including legacy whitespace-only location metadata.
+- `load_curriculum()` retains unexpected year/semester keys instead of raising `KeyError` and preventing the board from rendering.
+- Professor deletion now refuses a model with no database ID instead of reporting a false success.
+- Fixed the login's delayed topmost callback so closing the dialog early does not target a destroyed widget.
+
+### Build reproducibility and dependencies
+
+- Added pinned `requirements.txt` for `fpdf2==2.9.0`, `fonttools==4.68.0`, `Pillow==13.0.0`, and `defusedxml==0.7.1`.
+- Added pinned `requirements-build.txt` for the runtime packages plus PyInstaller 6.22.3 and its Windows packaging dependencies.
+- Converted both PyInstaller specs from workstation-absolute paths to paths derived from `SPECPATH`, retained the seed database and shared icon, and explicitly set `upx=False`.
+- Verified the build runtime as CPython 3.12.14 with `fpdf2 2.9.0`, Pillow 13.0.0, fonttools 4.68.0, defusedxml 0.7.1, and PyInstaller 6.22.3; `pip check` reports no broken requirements.
+
+### Regression coverage and verification
+
+- Added authentication tests for hashed round trips, fail-closed credential parsing, minimum password length, local path selection, application allowlisting, and timed lockout.
+- Added workbook tests for UTF-16 DTD/entity payloads and oversized XML members in both importers.
+- Added tests for WAL/busy timeout and two-connection snapshots, no-op completed migrations, all-or-nothing batch insertion (including forced trigger failure), transactional stale-reference validation, cross-department professor assignments, ambiguous legacy-row preservation, empty-database bootstrap, WAL-safe no-clobber relocation, relocation fault handling, existing-target adoption, SQL-trigger first-import rollback, subject cascades, noncanonical periods, room-reference protection, missing professor IDs, concurrent credential setup, and real filter-to-HTML escaping.
+- Automated results before packaging: Admin 1 **72 run / 71 passed / 1 expected skip**; Admin 2 **77 passed**; authentication **10 passed**.
+- Windows artifact sizes, SHA-256 values, warning review, and smoke-test results are recorded below after the final build.
+
+### Windows artifacts
+
+| Artifact | Size | SHA-256 |
+|---|---:|---|
+| `release/ui-update/Admin1.exe` | 13,873,445 bytes | `8780a7d3584e876a51f5626be0409d5c25741101d718cdd3352230b487f304df` |
+| `release/ui-update/Admin2.exe` | 42,105,342 bytes | `38f83360a89858195a660b82959ea59c6efc2244939cbc95384a465041f70837` |
+
+Both final files are AMD64 Windows GUI executables and are not Authenticode-signed. PyInstaller archive inspection confirmed the shared icon, 61,440-byte seed database, authentication module, `defusedxml`, shared workbook/database modules, and—inside Admin 2—the professor PDF module and `fpdf` package. Required-module warning review was clean; remaining warnings concern optional/cross-version modules only. Disposable-`LOCALAPPDATA` smoke launches produced responsive `Admin1 Setup` and `Admin2 Setup` windows and were terminated without writing user credentials or touching the user's real database.
+
 ## 2026-11-08 — Workbook XML parsing hardened against entity expansion
 
 A pre-commit security scan flagged the XLSX parsers for XML entity expansion (billion-laughs): both `admin1/scheduling_system/curriculum.py` and `admin2/admin2_app/schedule_import.py` parsed workbook parts (`sharedStrings.xml`, `workbook.xml`, relationships, worksheets) straight from the archive with `ElementTree.fromstring`.
@@ -243,7 +317,7 @@ These measurements describe this benchmark environment and synthetic dataset; th
 
 ### Added and changed
 
-- Added login protection with the demo credentials `admin1` / `group4` and `admin2` / `group4`.
+- Added demonstration login protection for the two application-specific administrator usernames (the retired plaintext password is redacted).
 - Made schedule conflicts distinguish semesters and room locations.
 - Preserved room building and floor identity in saved schedules.
 - Added validation for schedule day, type, time range, and required fields.

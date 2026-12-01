@@ -80,8 +80,11 @@ class Admin2Tests(unittest.TestCase):
             "BS CpE", "COE",
             {"1st Year": {"1st Sem": ["CS101 - Programming 1"], "2nd Sem": []}},
         )
-        self.db.add_professor(Professor("Jane Doe", "COE", [("COE", "BS CpE")]))
+        self.db.add_professor(Professor(
+            "Jane Doe", "COE", [("COE", "BS CpE"), ("COE", "BS ECE")],
+        ))
         self.db.add_room("IL", "4", "IL-401")
+        self.db.add_room("IL", "4", "IL-405")
         self.db.add_room("IK", "1", "IK-101")
 
         def factory(path=None):
@@ -240,7 +243,7 @@ class Admin2Tests(unittest.TestCase):
         self._restore_notice()
         self.app.set_room()
         _, listing, set_button = self._modal_parts()
-        self.assertEqual(listing.get(0, "end"), ("IK-101", "IL-401"))
+        self.assertEqual(listing.get(0, "end"), ("IK-101", "IL-401", "IL-405"))
         listing.selection_set(1)
         set_button.invoke()
         self.assertEqual(self.app.selected["room"].get(), "IL-401")
@@ -616,6 +619,38 @@ class Admin2Tests(unittest.TestCase):
         self.assertIn("2:00 PM - 3:00 PM", content)
         self.assertTrue(any("Exported 2" in entry for entry in self.app.logs))
 
+    def test_export_escapes_real_filter_and_schedule_values(self) -> None:
+        self._restore_notice()
+        hostile_name = 'Jane <Doe> & "Co"'
+        professor = self.db.load_professors()[0]
+        self.db.update_professor(
+            professor.id,
+            Professor(hostile_name, "COE", [("COE", "BS CpE")]),
+        )
+        self.db.add_schedule(Schedule(
+            department="COE", program="BS CpE", subject="CS <101> & Security",
+            subject_type="Lecture", professor=hostile_name, day="Monday",
+            start_minutes=420, end_minutes=480, year="1st Year", room="IL-401",
+        ))
+        self.db.add_professor(Professor(
+            "Other Professor", "COE", [("COE", "BS ECE")],
+        ))
+        self.db.add_schedule(Schedule(
+            department="COE", program="BS ECE", subject="EE100 - Excluded",
+            subject_type="Laboratory", professor="Other Professor", day="Tuesday",
+            start_minutes=840, end_minutes=900, year="2nd Year", room="IL-405",
+        ))
+        self.app.filters["professor"].set(hostile_name)
+        export_path = Path(self.directory.name) / "escaped.html"
+        with patch("admin2_app.ui.filedialog.asksaveasfilename", return_value=str(export_path)), \
+             patch("admin2_app.ui.webbrowser.open"):
+            self.app._export_full_html()
+        content = export_path.read_text(encoding="utf-8")
+        self.assertNotIn(hostile_name, content)
+        self.assertIn("Jane &lt;Doe&gt; &amp; &quot;Co&quot;", content)
+        self.assertIn("CS &lt;101&gt; &amp; Security", content)
+        self.assertNotIn("EE100 - Excluded", content)
+
     def test_export_respects_filters(self) -> None:
         self._restore_notice()
         self._seed_two_schedules()
@@ -748,15 +783,17 @@ class Admin2Tests(unittest.TestCase):
         self.assertEqual(len(self.app.schedule_tree.get_children()), 2)
         self.assertTrue(any("Theme changed to dark" in entry for entry in self.app.logs))
 
-    def test_database_change_creates_empty_database_and_forwards_pointer(self) -> None:
+    def test_database_change_preserves_data_and_forwards_pointer(self) -> None:
         self._restore_notice()
         target_dir = Path(self.directory.name) / "admin2 data"
         with patch("admin2_app.ui.filedialog.askdirectory", return_value=str(target_dir)):
             self.app._choose_database_location()
         target = target_dir / "scheduling.db"
         self.assertTrue(target.exists())
-        self.assertEqual(self.app.database.path, target)
-        self.assertEqual(self.app.database.load_departments(), [])
+        self.assertEqual(self.app.database.path, target.resolve())
+        departments = self.app.database.load_departments()
+        self.assertEqual([department.code for department in departments], ["COE"])
+        self.assertEqual(departments[0].programs, ["BS CpE", "BS ECE"])
         previous = RealDatabase(Path(self.directory.name) / "shared.db")
         try:
             self.assertEqual(previous.get_setting("database_path"), str(target))

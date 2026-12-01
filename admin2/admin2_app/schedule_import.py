@@ -11,8 +11,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from posixpath import normpath
-from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
+
+from scheduling_system.workbook_security import read_xml_part
 
 # 12-hour time, e.g. "7:30AM", "1:00 PM", "12am"
 _TIME_PATTERN = re.compile(
@@ -35,17 +36,6 @@ _DAY_NAMES = {
 _TYPE_NAMES = {
     "LEC": "Lecture", "LECTURE": "Lecture", "LAB": "Laboratory", "LABORATORY": "Laboratory",
 }
-
-
-def _safe_fromstring(xml_bytes: bytes) -> "ElementTree.Element":
-    """Parse workbook XML after rejecting DTDs (blocks entity-expansion attacks).
-
-    Genuine .xlsx parts never declare a DTD; anything that does is a crafted
-    file, not a workbook, so it fails the same way as a corrupt workbook.
-    """
-    if b"<!DOCTYPE" in xml_bytes or b"<!ENTITY" in xml_bytes:
-        raise ValueError("The workbook XML declares entities and was rejected")
-    return ElementTree.fromstring(xml_bytes)
 
 
 def normalize_header(header: str) -> str:
@@ -118,17 +108,17 @@ def read_schedule_xlsx(path: Path) -> list[dict[str, str]]:
     with workbook:
         shared_strings: list[str] = []
         if "xl/sharedStrings.xml" in workbook.namelist():
-            root = _safe_fromstring(workbook.read("xl/sharedStrings.xml"))
+            root = read_xml_part(workbook, "xl/sharedStrings.xml")
             shared_strings = [
                 "".join(text.text or "" for text in item.findall(".//m:t", ns))
                 for item in root.findall("m:si", ns)
             ]
-        relationships = _safe_fromstring(workbook.read("xl/_rels/workbook.xml.rels"))
+        relationships = read_xml_part(workbook, "xl/_rels/workbook.xml.rels")
         relationship_map = {
             item.attrib["Id"]: item.attrib["Target"]
             for item in relationships.findall(f"{{{package_namespace}}}Relationship")
         }
-        workbook_root = _safe_fromstring(workbook.read("xl/workbook.xml"))
+        workbook_root = read_xml_part(workbook, "xl/workbook.xml")
         sheet = workbook_root.find("m:sheets/m:sheet", ns)
         if sheet is None:
             raise ValueError("The workbook has no worksheets")
@@ -139,7 +129,7 @@ def read_schedule_xlsx(path: Path) -> list[dict[str, str]]:
             raise ValueError("The workbook has an invalid worksheet relationship") from error
         if not worksheet_path.startswith("xl/"):
             worksheet_path = "xl/" + worksheet_path
-        worksheet = _safe_fromstring(workbook.read(normpath(worksheet_path)))
+        worksheet = read_xml_part(workbook, normpath(worksheet_path))
         rows: list[dict[str, str]] = []
         for row in worksheet.findall(".//m:sheetData/m:row", ns):
             values: dict[str, str] = {}

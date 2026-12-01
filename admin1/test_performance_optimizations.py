@@ -120,6 +120,16 @@ class PerformanceOptimizationsTest(unittest.TestCase):
         self.assertEqual(rows[1]["subject_code"], "")
         self.assertEqual(rows[1]["subject_name"], "Calculus")
 
+    def test_completed_migration_does_not_run_update_again(self) -> None:
+        statements = []
+        self.db.connection.set_trace_callback(statements.append)
+        self.db._create_schema()
+        self.db.connection.set_trace_callback(None)
+        self.assertFalse(any(
+            statement.lstrip().upper().startswith("UPDATE CURRICULA")
+            for statement in statements
+        ))
+
     def test_conflict_detection_selective_filtering(self) -> None:
         """Verify conflicting_schedules query accurately identifies conflicts without scanning whole table."""
         base = Schedule(

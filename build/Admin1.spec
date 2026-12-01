@@ -1,15 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from pathlib import Path
+
+
+project_root = Path(SPECPATH).resolve().parent
+admin1_root = project_root / 'admin1'
+
 
 a = Analysis(
-    ['C:/Users/Justeen/code/school/admin1/scheduling.py'],
-    pathex=[
-        'C:/Users/Justeen/code/school',
-        'C:/Users/Justeen/code/school/admin1',
-    ],
+    [str(admin1_root / 'scheduling.py')],
+    pathex=[str(project_root), str(admin1_root)],
     binaries=[],
-    datas=[('C:/Users/Justeen/code/school/admin1/scheduling.db', 'scheduling_system'),
-           ('C:/Users/Justeen/code/school/admin1/scheduling_system/assets/app.ico', 'scheduling_system/assets')],
+    datas=[
+        (str(admin1_root / 'scheduling.db'), 'scheduling_system'),
+        (str(admin1_root / 'scheduling_system' / 'assets' / 'app.ico'), 'scheduling_system/assets'),
+    ],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
@@ -27,11 +32,11 @@ exe = EXE(
     a.datas,
     [],
     name='Admin1',
-    icon='C:/Users/Justeen/code/school/admin1/scheduling_system/assets/app.ico',
+    icon=str(admin1_root / 'scheduling_system' / 'assets' / 'app.ico'),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,

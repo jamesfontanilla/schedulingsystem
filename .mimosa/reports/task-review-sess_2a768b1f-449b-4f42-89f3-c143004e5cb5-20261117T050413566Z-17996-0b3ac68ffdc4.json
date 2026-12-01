@@ -1,0 +1,483 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20261117T050413566Z-17996-0b3ac68ffdc4",
+  "run_status": "inconclusive",
+  "errors": [
+    {
+      "stage": "supply-chain-check",
+      "target": ".",
+      "reason": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT"
+    }
+  ],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "partial",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 30,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 11
+    },
+    "change_tracking": {
+      "touched_observed": 11,
+      "touched_retained": 11,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 11,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 11,
+      "selected_files": 11,
+      "limit": 20,
+      "truncated": false
+    },
+    "scanning": {
+      "required_files": 10,
+      "scanned_files": 10,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 1,
+      "project_checks_completed": 0
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {
+      "project_check_failed": 1
+    },
+    "reasons": [
+      {
+        "code": "project_check_failed",
+        "stage": "supply-chain-check",
+        "target": ".",
+        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affects_completion": true
+      }
+    ],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-11-17T05:04:13.566Z",
+  "session_id": "sess_2a768b1f-449b-4f42-89f3-c143004e5cb5",
+  "target": ".",
+  "revision": "b57bc51831a07971b100eb1c6f0c5462b5f34a8e",
+  "rules_version": "unavailable",
+  "diff_hash": "129e426875d2f63fbdf3606371ef18ae99d83ebb64573874e07ce19724e01450",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 11,
+    "changed_files": [
+      {
+        "file": "admin1/scheduling_system/database.py",
+        "ranges": [
+          {
+            "start": 10,
+            "end": 10
+          },
+          {
+            "start": 153,
+            "end": 155
+          },
+          {
+            "start": 171,
+            "end": 171
+          },
+          {
+            "start": 175,
+            "end": 176
+          },
+          {
+            "start": 291,
+            "end": 296
+          },
+          {
+            "start": 298,
+            "end": 298
+          },
+          {
+            "start": 311,
+            "end": 314
+          },
+          {
+            "start": 316,
+            "end": 316
+          },
+          {
+            "start": 320,
+            "end": 320
+          },
+          {
+            "start": 330,
+            "end": 338
+          },
+          {
+            "start": 375,
+            "end": 380
+          },
+          {
+            "start": 394,
+            "end": 407
+          },
+          {
+            "start": 422,
+            "end": 440
+          },
+          {
+            "start": 454,
+            "end": 464
+          },
+          {
+            "start": 467,
+            "end": 485
+          },
+          {
+            "start": 719,
+            "end": 726
+          },
+          {
+            "start": 728,
+            "end": 731
+          },
+          {
+            "start": 809,
+            "end": 810
+          },
+          {
+            "start": 841,
+            "end": 847
+          },
+          {
+            "start": 849,
+            "end": 873
+          },
+          {
+            "start": 876,
+            "end": 877
+          },
+          {
+            "start": 879,
+            "end": 881
+          },
+          {
+            "start": 895,
+            "end": 897
+          },
+          {
+            "start": 965,
+            "end": 983
+          }
+        ],
+        "before_hash": "0bb3e2fb6161d057fb8010ce78b0808009409f797bd625d51992c6b216e1c23d",
+        "after_hash": "66cc6c9c93b28d3a543ae001892fc52c7d30a9987ea8f75d62fbb776a0f8716f"
+      },
+      {
+        "file": "admin1/scheduling_system/ui.py",
+        "ranges": [
+          {
+            "start": 212,
+            "end": 212
+          },
+          {
+            "start": 217,
+            "end": 217
+          },
+          {
+            "start": 223,
+            "end": 229
+          },
+          {
+            "start": 231,
+            "end": 238
+          },
+          {
+            "start": 243,
+            "end": 243
+          }
+        ],
+        "before_hash": "9f9d283cdc4ce16e88f83319d3fd97b88a858a62a1409d0723ea355a04678560",
+        "after_hash": "fc2c4583cef61c7eb00f363fdfb259485433966ebb40a6cf01a64310ab8fcb95"
+      },
+      {
+        "file": "admin1/scheduling_system/workbook_security.py",
+        "ranges": [
+          {
+            "start": 7,
+            "end": 9
+          },
+          {
+            "start": 15,
+            "end": 15
+          },
+          {
+            "start": 31,
+            "end": 38
+          }
+        ],
+        "before_hash": "45cadfc9e2f1bf4ad47ed2b4b26ab2d5fc60e218da9ab2554acfe6f76e769675",
+        "after_hash": "b55876f42ef0469b0d43bbe4f40760843eb830a99e1140776953fdd6f5b68237"
+      },
+      {
+        "file": "admin1/test_database_config.py",
+        "ranges": [
+          {
+            "start": 44,
+            "end": 48
+          },
+          {
+            "start": 128,
+            "end": 217
+          }
+        ],
+        "before_hash": "35472701e4b0241620e3138721dc7fb3884230140481a82ce73c0bbbe2aeb6bb",
+        "after_hash": "ffe086e435fd85ff170afc483182c45d7c3297562a992fbc797a721c651d766f"
+      },
+      {
+        "file": "admin1/test_import_validation.py",
+        "ranges": [
+          {
+            "start": 443,
+            "end": 471
+          },
+          {
+            "start": 507,
+            "end": 527
+          }
+        ],
+        "before_hash": "607cad053c05f438eb0b01568f6674a0e67583208e0c811e3ef5c890de6cea9d",
+        "after_hash": "d2a6226b0afa9d34996073b9021dd6a2bba30f6f181210d4b85a1f56bd599a7f"
+      },
+      {
+        "file": "admin2/admin2_app/ui.py",
+        "ranges": [
+          {
+            "start": 1436,
+            "end": 1436
+          },
+          {
+            "start": 1441,
+            "end": 1441
+          },
+          {
+            "start": 1447,
+            "end": 1453
+          },
+          {
+            "start": 1455,
+            "end": 1462
+          },
+          {
+            "start": 1467,
+            "end": 1467
+          }
+        ],
+        "before_hash": "4c74ccda0758edf28d463e3db9b683c7d6de0a7116dba33a4525e854a85bb13f",
+        "after_hash": "9b5e9d25af18da8583afc15b943dbfa23eb950a2a58d1ff613be3b57195da65a"
+      },
+      {
+        "file": "admin2/test_admin2.py",
+        "ranges": [
+          {
+            "start": 83,
+            "end": 85
+          },
+          {
+            "start": 87,
+            "end": 87
+          },
+          {
+            "start": 246,
+            "end": 246
+          },
+          {
+            "start": 622,
+            "end": 622
+          },
+          {
+            "start": 624,
+            "end": 647
+          },
+          {
+            "start": 649,
+            "end": 652
+          }
+        ],
+        "before_hash": "f49c01610b11ca44f8855397dde269abeefcd2869cfff204336e02624ad976d5",
+        "after_hash": "712a0d06fab939c5acee3ed9d8d6dbff254ab796973450551d9e9aa5b1d26181"
+      },
+      {
+        "file": "admin2/test_schedule_lib.py",
+        "ranges": [
+          {
+            "start": 205,
+            "end": 216
+          },
+          {
+            "start": 359,
+            "end": 396
+          },
+          {
+            "start": 421,
+            "end": 422
+          },
+          {
+            "start": 453,
+            "end": 513
+          }
+        ],
+        "before_hash": "c9ad0ba2858bb0c5cd16501c5ddcbfbbcfae8a4bd287f0aa660f8c00780b85b4",
+        "after_hash": "25d6041f3cce22f70f47aa931f9cffde4b75daba8976b138f796a18e4246adf9"
+      },
+      {
+        "file": "authentication.py",
+        "ranges": [
+          {
+            "start": 6,
+            "end": 6
+          },
+          {
+            "start": 100,
+            "end": 105
+          },
+          {
+            "start": 120,
+            "end": 120
+          },
+          {
+            "start": 123,
+            "end": 137
+          },
+          {
+            "start": 139,
+            "end": 139
+          },
+          {
+            "start": 143,
+            "end": 143
+          },
+          {
+            "start": 145,
+            "end": 150
+          },
+          {
+            "start": 152,
+            "end": 152
+          },
+          {
+            "start": 154,
+            "end": 155
+          },
+          {
+            "start": 165,
+            "end": 166
+          },
+          {
+            "start": 170,
+            "end": 172
+          },
+          {
+            "start": 186,
+            "end": 186
+          },
+          {
+            "start": 301,
+            "end": 306
+          },
+          {
+            "start": 345,
+            "end": 351
+          }
+        ],
+        "before_hash": "019aaf1e33d0d8f4e336b82f11fcfd7ff6ff653be940e554ba521c61fc25d4ca",
+        "after_hash": "54335f8f267c6c3773548c025c005a6fb84833e8d2605927203ef4038c040c66"
+      },
+      {
+        "file": "requirements.txt",
+        "ranges": [
+          {
+            "start": 4,
+            "end": 4
+          }
+        ],
+        "before_hash": "46c4e9a944e4681a806d28c7d34b11559bfe0cdc746f67ca7da0e875605dc107",
+        "after_hash": "d2214620e8e8a3f13bea65c8348292d6107fc441f2e5fcac924f7be9b6964571"
+      },
+      {
+        "file": "test_authentication.py",
+        "ranges": [
+          {
+            "start": 42,
+            "end": 50
+          },
+          {
+            "start": 61,
+            "end": 61
+          },
+          {
+            "start": 69,
+            "end": 103
+          }
+        ],
+        "before_hash": "10b32186593fdfaa9c235760287f967d99984c42b823c2884ad34cca2f38e699",
+        "after_hash": "8a0abc15c799984bc6ea6b34fccbf7de4758f3157ded1cf8d1783d1d85fcdf7e"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-11-17T05:04:10.818Z",
+    "completed_at": "2026-11-17T05:04:13.566Z",
+    "duration_ms": 2748,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "partial/INCONCLUSIVE",
+    "latencyMs": 2748,
+    "peakMemoryBytes": 145248256,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 10,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_2a768b1f-449b-4f42-89f3-c143004e5cb5-20261117T050413566Z-17996-0b3ac68ffdc4.json",
+    "latest_report": ".mimosa/reports/task-review-sess_2a768b1f-449b-4f42-89f3-c143004e5cb5.json",
+    "history_summary": ".mimosa/history/run-20261117T050413566Z-17996-0b3ac68ffdc4.json"
+  }
+}

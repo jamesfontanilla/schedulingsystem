@@ -842,7 +842,7 @@ class Admin2App:
                 return
         try:
             self.database.add_schedule(candidate)
-        except sqlite3.Error as error:
+        except (sqlite3.Error, ValueError) as error:
             self.show_notice(f"Could not add schedule: {error}")
             return
         self.log(
@@ -1081,7 +1081,7 @@ class Admin2App:
                 return
         try:
             self.database.update_schedule(updated)
-        except sqlite3.Error as error:
+        except (sqlite3.Error, ValueError) as error:
             self.show_notice(f"Could not save schedule: {error}")
             return
         dialog.destroy()
@@ -1195,14 +1195,15 @@ class Admin2App:
                     f"{entry.time_display} ({entry.professor})"
                 )
                 continue
-            try:
-                self.database.add_schedule(entry)
-            except sqlite3.Error as error:
-                skipped_invalid += 1
-                self.log(f"Import skipped row: {error}")
-                continue
             pending.append(entry)
-            accepted += 1
+
+        try:
+            self.database.add_schedules(pending)
+        except (sqlite3.Error, ValueError) as error:
+            self.log(f"Import failed; no rows were saved: {error}")
+            self.show_notice(f"Import failed; no schedules were saved: {error}")
+            return
+        accepted = len(pending)
 
         summary = (f"Imported {accepted} schedule{'s' if accepted != 1 else ''}"
                    f", skipped {skipped_conflict} overlap"
@@ -1320,10 +1321,12 @@ class Admin2App:
         )
         if not path:
             return
-        active_filters = ", ".join(
-            f"{key}={variable.get()}" for key, variable in self.filters.items()
-            if variable.get() != FILTER_ALL
-        ) or "none"
+        active_filters = escape(
+            ", ".join(
+                f"{key}={variable.get()}" for key, variable in self.filters.items()
+                if variable.get() != FILTER_ALL
+            ) or "none"
+        )
         rows = "\n".join(
             "<tr>"
             + "".join(f"<td>{value}</td>" for value in (
@@ -1430,23 +1433,39 @@ class Admin2App:
     def _move_database(self, directory: Path) -> None:
         target = directory / "scheduling.db"
         current = self.database.path
-        if target == current:
+        if target.resolve() == current.resolve():
             self.show_notice("The database is already stored in that folder")
             return
-        created = not target.exists()
+        copied = not target.exists()
+        previous_pointer = self.database.get_setting("database_path")
+        moved: Database | None = None
         try:
-            self.database.set_setting("database_path", str(target))
-            self.database.close()
-            if not directory.exists():
-                directory.mkdir(parents=True)
+            if copied:
+                self.database.snapshot_to(target)
             moved = Database(target)
-        except (OSError, sqlite3.Error) as error:
-            self.show_notice(f"Could not create the database: {error}")
-            self.database = Database(current)
-            self.database.set_setting("database_path", str(current))
+            moved.set_setting("database_path", str(target))
+            self.database.set_setting("database_path", str(target))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            if moved is not None:
+                try:
+                    moved.close()
+                except sqlite3.Error:
+                    pass
+            try:
+                if previous_pointer is None:
+                    with self.database.connection:
+                        self.database.connection.execute(
+                            "DELETE FROM settings WHERE key = 'database_path'"
+                        )
+                else:
+                    self.database.set_setting("database_path", previous_pointer)
+            except sqlite3.Error:
+                pass
+            self.show_notice(f"Could not move the database: {error}")
             return
+        self.database.close()
+        assert moved is not None
         self.database = moved
-        self.database.set_setting("database_path", str(target))
         for variable in self.selected.values():
             variable.set("")
         self.time_start = self.time_end = None
@@ -1455,8 +1474,8 @@ class Admin2App:
         self._apply_theme(self.database.get_setting("theme") or "light")
         if hasattr(self, "database_path_label") and self.database_path_label.winfo_exists():
             self.database_path_label.configure(text=str(target))
-        if created:
-            self.show_notice(f"New database created in {directory}")
+        if copied:
+            self.show_notice(f"Database moved with all data to {directory}")
         else:
             self.show_notice(f"Using existing database in {directory}")
-        self.log(f"Database switched to {target} ({'new' if created else 'existing'})")
+        self.log(f"Database switched to {target} ({'copied' if copied else 'existing'})")

@@ -4,6 +4,7 @@ Run from the admin2 directory with:
     python -B -m unittest test_schedule_lib -v
 """
 
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ from admin2_app.schedule_import import (
 )
 from scheduling_system.database import Database
 from scheduling_system.models import Department, Professor, Schedule
+from scheduling_system.workbook_security import MAX_WORKBOOK_PART_BYTES
 
 XML_DECL = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
 MAIN_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -187,6 +189,41 @@ class ScheduleWorkbookTests(unittest.TestCase):
         with self.assertRaises(ValueError) as raised:
             read_schedule_xlsx(self.path)
         self.assertIn("declares entities", str(raised.exception))
+    def test_utf16_entity_declaration_is_rejected(self) -> None:
+        write_workbook(self.path, sheet_from_shared([HEADER_INDEXES]), SHARED_HEADERS)
+        hostile = (
+            '<?xml version="1.0" encoding="UTF-16"?>'
+            '<!DOCTYPE workbook [<!ENTITY laugh "ha">]>'
+            f'<workbook xmlns="{MAIN_NS}"><sheets/></workbook>'
+        ).encode("utf-16")
+        with ZipFile(self.path, "a") as workbook:
+            workbook.writestr("xl/workbook.xml", hostile)
+        with self.assertRaises(ValueError) as raised:
+            read_schedule_xlsx(self.path)
+        self.assertIn("declares entities", str(raised.exception))
+
+    def test_bomless_utf16_entity_declaration_is_rejected(self) -> None:
+        write_workbook(self.path, sheet_from_shared([HEADER_INDEXES]), SHARED_HEADERS)
+        hostile = (
+            '<!DOCTYPE workbook [<!ENTITY laugh "EXPANDED">]>'
+            f'<workbook xmlns="{MAIN_NS}"><sheets><sheet>&laugh;</sheet></sheets></workbook>'
+        ).encode("utf-16-le")
+        with ZipFile(self.path, "a") as workbook:
+            workbook.writestr("xl/workbook.xml", hostile)
+        with self.assertRaises(ValueError) as raised:
+            read_schedule_xlsx(self.path)
+        self.assertIn("declares entities", str(raised.exception))
+
+    def test_oversized_workbook_part_is_rejected_before_read(self) -> None:
+        write_workbook(self.path, sheet_from_shared([HEADER_INDEXES]), SHARED_HEADERS)
+        with ZipFile(self.path, "a") as workbook:
+            workbook.writestr(
+                "xl/workbook.xml",
+                b" " * (MAX_WORKBOOK_PART_BYTES + 1),
+            )
+        with self.assertRaises(ValueError) as raised:
+            read_schedule_xlsx(self.path)
+        self.assertIn("exceeds the 20 MB limit", str(raised.exception))
 
 
 class ScheduleDatabaseTests(unittest.TestCase):
@@ -309,6 +346,171 @@ class ScheduleDatabaseTests(unittest.TestCase):
         self.assertEqual(name, "Calculus")
         self.assertEqual(Database._format_subject(code, name), "Calculus")
 
+    def test_file_database_uses_wal_and_busy_timeout(self) -> None:
+        self.assertEqual(
+            self.db.connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+            "wal",
+        )
+        self.assertEqual(
+            self.db.connection.execute("PRAGMA busy_timeout").fetchone()[0],
+            15_000,
+        )
+
+    def test_wal_reader_snapshot_and_writer_commit(self) -> None:
+        second = Database(self.db.path)
+        self.addCleanup(second.close)
+        self.db.connection.execute("BEGIN")
+        self.assertEqual(self.db.connection.execute(
+            "SELECT COUNT(*) FROM schedules"
+        ).fetchone()[0], 0)
+        second.add_schedule(self.make("CS101", "Jane Doe", "Monday", 420, 480))
+        self.assertEqual(self.db.connection.execute(
+            "SELECT COUNT(*) FROM schedules"
+        ).fetchone()[0], 0)
+        self.db.connection.rollback()
+        self.assertEqual(self.db.connection.execute(
+            "SELECT COUNT(*) FROM schedules"
+        ).fetchone()[0], 1)
+
+    def test_snapshot_captures_committed_wal_data(self) -> None:
+        self.db.add_schedule(self.make("CS101", "Jane Doe", "Monday", 420, 480))
+        target = self.db.path.with_name("snapshot.db")
+        self.db.snapshot_to(target)
+        snapshot = Database(target)
+        try:
+            self.assertEqual([schedule.subject for schedule in snapshot.load_schedules()], ["CS101"])
+        finally:
+            snapshot.close()
+
+    def test_reference_delete_waits_for_schedule_write_transaction(self) -> None:
+        self.db.add_department(Department("CCS", "College of Computer Studies"))
+        self.db.add_program("CCS", "BS CS")
+        professor = Professor("Jane Doe", "CCS", [("CCS", "BS CS")])
+        self.db.add_professor(professor)
+        second = Database(self.db.path)
+        self.addCleanup(second.close)
+        entry = Schedule("CCS", "BS CS", "CS101", "Lecture", "Jane Doe", "Monday", 420, 480)
+        self.db.add_schedule(entry)
+        second.delete_professor(professor.id)
+        self.assertEqual(self.db.load_schedules(), [])
+
+    def test_batch_insert_rolls_back_every_row_on_failure(self) -> None:
+        first = self.make("CS101", "Jane Doe", "Monday", 420, 480)
+        invalid = self.make("CS102", "Jane Doe", "Notaday", 480, 540)
+        with self.assertRaises(ValueError):
+            self.db.add_schedules([first, invalid])
+        self.assertEqual(self.db.load_schedules(), [])
+        self.assertIsNone(first.id)
+
+    def test_batch_insert_rolls_back_on_database_constraint_failure(self) -> None:
+        first = self.make("CS101", "Jane Doe", "Monday", 420, 480)
+        second = self.make("CS102", "Jane Doe", "Tuesday", 480, 540)
+        self.db.connection.execute(
+            """
+            CREATE TRIGGER fail_second_schedule
+            BEFORE INSERT ON schedules
+            WHEN NEW.subject = 'CS102'
+            BEGIN
+                SELECT RAISE(ABORT, 'forced failure');
+            END
+            """
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.add_schedules([first, second])
+        self.assertEqual(self.db.load_schedules(), [])
+        self.assertIsNone(first.id)
+        self.assertIsNone(second.id)
+
+    def test_reference_data_is_revalidated_when_schedule_is_saved(self) -> None:
+        self.db.add_department(Department("CCS", "College of Computer Studies"))
+        self.db.add_program("CCS", "BS CS")
+        self.db.add_professor(Professor("Jane Doe", "CCS", [("CCS", "BS CS")]))
+        stale_program = Schedule(
+            "CCS", "BS Missing", "CS101", "Lecture", "Jane Doe", "Monday", 420, 480,
+        )
+        with self.assertRaisesRegex(ValueError, "program does not exist"):
+            self.db.add_schedule(stale_program)
+        stale_professor = Schedule(
+            "CCS", "BS CS", "CS101", "Lecture", "Missing Professor", "Monday", 420, 480,
+        )
+        with self.assertRaisesRegex(ValueError, "professor does not exist"):
+            self.db.add_schedule(stale_professor)
+
+    def test_empty_reference_database_still_accepts_workbook_values(self) -> None:
+        self.db.add_schedule(self.make("CS101", "Workbook Professor", "Monday", 420, 480))
+        self.assertEqual(len(self.db.load_schedules()), 1)
+
+    def test_delete_room_is_blocked_while_schedule_references_it(self) -> None:
+        self.db.add_room("IL", "4", "IL-401")
+        entry = self.make("CS101", "Jane Doe", "Monday", 420, 480, room="IL-401")
+        entry.room_building = "IL"
+        entry.room_floor = "4"
+        self.db.add_schedule(entry)
+        with self.assertRaisesRegex(ValueError, "used by one or more schedules"):
+            self.db.delete_room("IL", "4", "IL-401")
+        self.assertEqual(self.db.load_rooms("IL", "4"), ["IL-401"])
+
+    def test_cross_department_professor_assignment_add_rename_and_delete(self) -> None:
+        self.db.add_department(Department("HOME", "Home Department"))
+        self.db.add_department(Department("HOST", "Host Department"))
+        self.db.add_program("HOST", "Shared Program")
+        professor = Professor("Cross Assigned", "HOME", [("HOST", "Shared Program")])
+        self.db.add_professor(professor)
+        entry = Schedule(
+            "HOST", "Shared Program", "CS101", "Lecture", "Cross Assigned",
+            "Monday", 420, 480,
+        )
+        self.db.add_schedule(entry)
+        self.assertEqual(self.db.load_schedules()[0].professor, "Cross Assigned")
+
+        self.db.update_professor(
+            professor.id,
+            Professor("Cross Renamed", "HOME", [("HOST", "Shared Program")]),
+        )
+        self.assertEqual(self.db.load_schedules()[0].professor, "Cross Renamed")
+        self.db.delete_professor(professor.id)
+        self.assertEqual(self.db.load_schedules(), [])
+
+    def test_ambiguous_blank_department_rows_are_not_cascaded(self) -> None:
+        for code in ("ONE", "TWO"):
+            self.db.add_department(Department(code, code))
+            self.db.add_program(code, "Shared")
+            self.db.add_professor(Professor("Same Name", code, [(code, "Shared")]))
+        self.db.connection.executemany(
+            """
+            INSERT INTO schedules
+                (department, program, subject, subject_type, professor, day,
+                 start_minutes, end_minutes)
+            VALUES ('', 'Shared', ?, 'Lecture', 'Same Name', 'Monday', ?, ?)
+            """,
+            [("First", 420, 480), ("Second", 480, 540)],
+        )
+        self.db.connection.commit()
+        first_professor = next(
+            professor for professor in self.db.load_professors()
+            if professor.department == "ONE"
+        )
+        self.db.rename_program("ONE", "Shared", "Renamed")
+        self.db.update_professor(
+            first_professor.id,
+            Professor("Renamed Person", "ONE", [("ONE", "Renamed")]),
+        )
+        schedules = self.db.load_schedules()
+        self.assertEqual({schedule.program for schedule in schedules}, {"Shared"})
+        self.assertEqual({schedule.professor for schedule in schedules}, {"Same Name"})
+        self.db.delete_professor(first_professor.id)
+        self.db.delete_program("ONE", "Renamed")
+        self.assertEqual(len(self.db.load_schedules()), 2)
+
+    def test_room_whitespace_metadata_is_treated_as_blank(self) -> None:
+        self.db.add_room("IL", "4", "IL-401")
+        entry = self.make("CS101", "Jane Doe", "Monday", 420, 480, room="IL-401")
+        entry.room_building = "   "
+        entry.room_floor = "\t"
+        self.db.add_schedule(entry)
+        with self.assertRaisesRegex(ValueError, "used by one or more schedules"):
+            self.db.delete_room("IL", "4", "IL-401")
+
     def test_program_and_professor_rename_cascades(self) -> None:
         self.db.add_department(Department("CCS", "College of Computer Studies"))
         self.db.add_program("CCS", "BS CS")
@@ -322,6 +524,29 @@ class ScheduleDatabaseTests(unittest.TestCase):
 
         self.db.update_professor(prof.id, Professor("Jane Smith", "CCS", [("CCS", "BS Computer Science")]))
         self.assertEqual(self.db.load_schedules()[0].professor, "Jane Smith")
+
+    def test_rename_cascade_reaches_case_variant_rows_without_department(self) -> None:
+        self.db.add_department(Department("CCS", "College of Computer Studies"))
+        self.db.add_program("CCS", "BS CS")
+        professor = Professor("Jane Doe", "CCS", [("CCS", "BS CS")])
+        self.db.add_professor(professor)
+        self.db.connection.execute(
+            """
+            INSERT INTO schedules
+                (department, program, subject, subject_type, professor, day,
+                 start_minutes, end_minutes)
+            VALUES ('', '  bs cs ', 'CS101', 'Lecture', ' jane doe ', 'Monday', 420, 480)
+            """
+        )
+        self.db.connection.commit()
+        self.db.rename_program("CCS", "BS CS", "BS Computer Science")
+        self.db.update_professor(
+            professor.id,
+            Professor("Jane Smith", "CCS", [("CCS", "BS Computer Science")]),
+        )
+        schedule = self.db.load_schedules()[0]
+        self.assertEqual(schedule.program, "BS Computer Science")
+        self.assertEqual(schedule.professor, "Jane Smith")
 
 
 if __name__ == "__main__":

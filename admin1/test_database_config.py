@@ -41,6 +41,11 @@ class DatabaseConfigTests(unittest.TestCase):
                 self.app.database.close()
             except sqlite3.Error:
                 pass
+        else:
+            try:
+                self.bootstrap.close()
+            except sqlite3.Error:
+                pass
 
     def run_app(self) -> SchedulingApp:
         def factory(path=None):
@@ -56,7 +61,7 @@ class DatabaseConfigTests(unittest.TestCase):
         self.assertEqual(app.database.path, self.base_path)
         self.assertEqual(app.database.get_setting("database_path"), str(self.base_path))
 
-    def test_move_to_new_folder_creates_empty_database(self) -> None:
+    def test_move_to_new_folder_preserves_current_database(self) -> None:
         app = self.run_app()
         target_dir = Path(self.directory.name) / "new home"
         with patch("scheduling_system.ui.filedialog.askdirectory",
@@ -64,12 +69,13 @@ class DatabaseConfigTests(unittest.TestCase):
             app._choose_database_location()
         target = target_dir / "scheduling.db"
         self.assertTrue(target.exists())
-        self.assertEqual(app.database.path, target)
+        self.assertEqual(app.database.path, target.resolve())
         self.assertEqual(app.database.get_setting("database_path"), str(target))
-        self.assertEqual(app.database.load_departments(), [])
-        self.assertEqual(app.database.load_professors(), [])
+        departments = app.database.load_departments()
+        self.assertEqual([department.code for department in departments], ["COE"])
+        self.assertEqual(departments[0].programs, ["BS CpE"])
         app.show_notice.assert_called_once()
-        self.assertIn("New database created", app.show_notice.call_args[0][0])
+        self.assertIn("Database moved with all data", app.show_notice.call_args[0][0])
         self.assertIn(str(target_dir), app.show_notice.call_args[0][0])
 
     def test_first_curriculum_import_populates_a_new_database(self) -> None:
@@ -100,6 +106,114 @@ class DatabaseConfigTests(unittest.TestCase):
         )
         dialog.destroy.assert_called_once()
         self.assertIn("Created CCS / BS Computer Science", app.show_notice.call_args[0][0])
+
+    def test_failed_first_curriculum_import_rolls_back_reference_data(self) -> None:
+        app = self.run_app()
+        workbook = Path(self.directory.name) / "duplicate.xlsx"
+        curriculum = {
+            "1st Year": {"1st Sem": ["CS101", "CS101"], "2nd Sem": []},
+        }
+        code = Mock(get=Mock(return_value="CCS"))
+        name = Mock(get=Mock(return_value="College of Computer Studies"))
+        program = Mock(get=Mock(return_value="BS Computer Science"))
+        dialog = Mock()
+        with patch("scheduling_system.ui.filedialog.askopenfilename",
+                   return_value=str(workbook)), \
+             patch("scheduling_system.ui.read_xlsx", return_value=curriculum):
+            app._choose_first_curriculum_file(code, name, program, dialog)
+        self.assertEqual([department.code for department in app.database.load_departments()], ["COE"])
+        dialog.destroy.assert_not_called()
+        self.assertIn("appears more than once", app.show_notice.call_args[0][0])
+
+    def test_first_curriculum_sql_failure_rolls_back_created_owner(self) -> None:
+        self.bootstrap.connection.execute(
+            """
+            CREATE TRIGGER fail_second_curriculum
+            BEFORE INSERT ON curricula
+            WHEN NEW.subject = 'CS102'
+            BEGIN
+                SELECT RAISE(ABORT, 'forced curriculum failure');
+            END
+            """
+        )
+        curriculum = {
+            "1st Year": {"1st Sem": ["CS101", "CS102"], "2nd Sem": []},
+        }
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.bootstrap.import_program_curriculum(
+                "NEW", "New Department", "New Program", curriculum,
+            )
+        self.assertIsNone(self.bootstrap.connection.execute(
+            "SELECT 1 FROM departments WHERE code = 'NEW'"
+        ).fetchone())
+        self.assertIsNone(self.bootstrap.connection.execute(
+            "SELECT 1 FROM programs WHERE name = 'New Program'"
+        ).fetchone())
+        self.assertEqual(self.bootstrap.connection.execute(
+            "SELECT COUNT(*) FROM curricula WHERE subject IN ('CS101', 'CS102')"
+        ).fetchone()[0], 0)
+
+    def test_first_curriculum_sql_failure_rolls_back_program_in_existing_department(self) -> None:
+        self.bootstrap.connection.execute(
+            """
+            CREATE TRIGGER fail_curriculum_insert
+            BEFORE INSERT ON curricula
+            BEGIN
+                SELECT RAISE(ABORT, 'forced curriculum failure');
+            END
+            """
+        )
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.bootstrap.import_program_curriculum(
+                "COE", "Engineering", "Second Program",
+                {"1st Year": {"1st Sem": ["CS101"], "2nd Sem": []}},
+            )
+        self.assertEqual([department.code for department in self.bootstrap.load_departments()], ["COE"])
+        self.assertIsNone(self.bootstrap.connection.execute(
+            "SELECT 1 FROM programs WHERE name = 'Second Program'"
+        ).fetchone())
+
+    def test_snapshot_does_not_overwrite_concurrently_created_target(self) -> None:
+        target_dir = Path(self.directory.name) / "raced"
+        target_dir.mkdir()
+        target_path = target_dir / "scheduling.db"
+        original_link = __import__("os").link
+
+        def create_target_then_link(source, destination):
+            raced = RealDatabase(target_path)
+            raced.add_department(Department("RACE", "Created concurrently"))
+            raced.close()
+            return original_link(source, destination)
+
+        with patch("scheduling_system.database.os.link", side_effect=create_target_then_link):
+            with self.assertRaises(FileExistsError):
+                self.bootstrap.snapshot_to(target_path)
+        raced = RealDatabase(target_path)
+        try:
+            self.assertEqual([department.code for department in raced.load_departments()], ["RACE"])
+        finally:
+            raced.close()
+
+    def test_move_failure_keeps_source_usable_when_pointer_restore_also_fails(self) -> None:
+        app = self.run_app()
+        target_dir = Path(self.directory.name) / "unavailable"
+        app.show_notice.reset_mock()
+        original_set_setting = app.database.set_setting
+        calls = 0
+
+        def fail_setting(key, value):
+            nonlocal calls
+            calls += 1
+            if calls >= 1:
+                raise sqlite3.OperationalError("forced setting failure")
+            return original_set_setting(key, value)
+
+        with patch.object(app.database, "snapshot_to", side_effect=OSError("forced backup failure")), \
+             patch.object(app.database, "set_setting", side_effect=fail_setting):
+            app._move_database(target_dir)
+        self.assertEqual([department.code for department in app.database.load_departments()], ["COE"])
+        self.assertFalse((target_dir / "scheduling.db").exists())
+        self.assertIn("Could not move the database", app.show_notice.call_args[0][0])
 
     def test_move_to_folder_with_existing_database_adopts_it(self) -> None:
         target_dir = Path(self.directory.name) / "existing"
