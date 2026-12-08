@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scheduling System — Web App</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1e3a8a;
+      --primary-hover: #1d4ed8;
+      --danger: #dc2626;
+      --danger-bg: #fef2f2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: linear-gradient(135deg, #1e3a8a 0%, #1e40af 100%);
+      color: #fff;
+      padding: 16px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+    }
+    header .brand { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+    header .user-pill {
+      background: rgba(255, 255, 255, 0.15);
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      backdrop-filter: blur(4px);
+    }
+    main { max-width: 1180px; margin: 28px auto; padding: 0 20px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+    .card h2, .card h3 {
+      margin: 0 0 16px 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 14px;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      margin-bottom: 6px;
+    }
+    input, select {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      background: #fff;
+      color: var(--text);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: var(--primary-hover);
+      box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
+    }
+    select:disabled { background: #f8fafc; color: var(--muted); cursor: not-allowed; }
+    button {
+      padding: 10px 18px;
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, transform 0.05s;
+    }
+    button:hover { background: var(--primary-hover); }
+    button:active { transform: translateY(1px); }
+    button.secondary { background: #475569; }
+    button.secondary:hover { background: #334155; }
+    button.danger-btn {
+      background: var(--danger-bg);
+      color: var(--danger);
+      padding: 6px 12px;
+      font-size: 12px;
+    }
+    button.danger-btn:hover { background: #fee2e2; }
+    .actions {
+      margin-top: 18px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--border); }
+    th {
+      background: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    tbody tr:hover { background: #f8fafc; }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .badge-lec { background: #dbeafe; color: #1e40af; }
+    .badge-lab { background: #ede9fe; color: #5b21b6; }
+    .hidden { display: none !important; }
+    .error { color: var(--danger); font-size: 13px; margin-top: 10px; font-weight: 500; }
+    .tabs { display: flex; gap: 10px; margin-bottom: 18px; }
+    .tab-btn { background: #e2e8f0; color: var(--text); }
+    .tab-btn.active { background: var(--primary); color: #fff; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">Scheduling System (SQLite Web App)</div>
+    <span id="user-badge" class="user-pill hidden"></span>
+  </header>
+  <main>
+    <section id="login-card" class="card" style="max-width:420px;margin:56px auto;">
+      <h2>Sign In</h2>
+      <div style="margin-bottom:14px;"><label>Username</label><input id="login-user" placeholder="Enter username" /></div>
+      <div style="margin-bottom:18px;"><label>Password</label><input id="login-pass" type="password" placeholder="Enter password" /></div>
+      <button style="width:100%;" onclick="login()">Login</button>
+      <div style="margin-top:10px;text-align:center;">
+        <a href="#" onclick="forgotPassword();return false;" style="font-size:13px;color:var(--primary);text-decoration:none;">Forgot Password?</a>
+      </div>
+      <div id="login-err" class="error"></div>
+    </section>
+
+    <section id="app-view" class="hidden">
+      <div id="admin1-tabs" class="tabs hidden">
+        <button id="tab-admin1" class="tab-btn active" onclick="switchTab('admin1')">Master Setup (Admin 1)</button>
+        <button id="tab-admin2" class="tab-btn" onclick="switchTab('admin2')">Scheduling (Admin 2)</button>
+      </div>
+
+      <div id="admin1-view" class="hidden">
+        <div class="card">
+          <h3>Master Setup — Departments, Programs, Professors &amp; Rooms</h3>
+          <div class="grid">
+            <div><label>Dept Code</label><input id="a1-dept-code" placeholder="e.g. CE" /></div>
+            <div><label>Dept Name</label><input id="a1-dept-name" placeholder="e.g. Civil Engineering" /></div>
+            <div style="display:flex;align-items:end;"><button onclick="a1AddDept()">Add Department</button></div>
+          </div>
+          <div class="grid" style="margin-top:14px;">
+            <div><label>Department</label><select id="a1-dept-sel"></select></div>
+            <div><label>Program Name</label><input id="a1-prog-name" placeholder="e.g. BSCE" /></div>
+            <div style="display:flex;align-items:end;"><button onclick="a1AddProg()">Add Program</button></div>
+          </div>
+          <div class="grid" style="margin-top:14px;">
+            <div><label>Professor Name</label><input id="a1-prof-name" placeholder="e.g. Engr. Cruz" /></div>
+            <div style="display:flex;align-items:end;"><button onclick="a1AddProf()">Add Professor</button></div>
+          </div>
+          <div class="grid" style="margin-top:14px;">
+            <div><label>Program (for Section/Subject)</label><select id="a1-prog-sel"></select></div>
+            <div><label>Section Name</label><input id="a1-sec-name" placeholder="e.g. 1A" /></div>
+            <div style="display:flex;align-items:end;"><button onclick="a1AddSection()">Add Section</button></div>
+          </div>
+          <div class="grid" style="margin-top:14px;">
+            <div><label>Subject Code</label><input id="a1-sub-code" placeholder="e.g. CPE 113" /></div>
+            <div><label>Subject Title</label><input id="a1-sub-name" placeholder="e.g. Logic Circuits" /></div>
+            <div style="display:flex;align-items:end;"><button onclick="a1AddSubject()">Add Subject</button></div>
+          </div>
+          <div class="grid" style="margin-top:14px;">
+            <div><label>Building</label><select id="a1-bldg"><option>IL</option><option>IK</option></select></div>
+            <div><label>Floor</label><input id="a1-floor" placeholder="e.g. 3" /></div>
+            <div><label>Room</label><input id="a1-room" placeholder="e.g. 307" /></div>
+            <div><label>Allowed Dept (Optional)</label><input id="a1-room-dept" placeholder="e.g. CCS" /></div>
+            <div style="display:flex;align-items:end;"><button onclick="a1AddRoom()">Add Room</button></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>User Accounts (Program Chairs &amp; Staff)</h3>
+          <div class="grid">
+            <div><label>Username</label><input id="a1-u-name" placeholder="e.g. chair_ce" /></div>
+            <div><label>Password</label><input id="a1-u-pass" type="password" /></div>
+            <div><label>Role</label><select id="a1-u-role"><option value="program_chair">program_chair</option><option value="staff">staff</option><option value="master_admin">master_admin</option></select></div>
+            <div><label>Assigned Depts</label><input id="a1-u-depts" placeholder="e.g. COE,CCS" /></div>
+            <div><label>Signatory Name</label><input id="a1-u-sig" placeholder="e.g. Engr. Reyes" /></div>
+            <div><label>Signatory Title</label><input id="a1-u-title" placeholder="e.g. Program Chair" /></div>
+          </div>
+          <div class="actions"><button onclick="a1AddUser()">Create User</button></div>
+          <div class="table-wrap" style="margin-top:14px;">
+            <table><thead><tr><th>Username</th><th>Role</th><th>Departments</th><th>Signatory</th></tr></thead><tbody id="a1-users-body"></tbody></table>
+          </div>
+        </div>
+      </div>
+
+      <div id="admin2-view">
+      <div class="card">
+        <h3>Add Schedule</h3>
+        <div class="grid">
+          <div><label>Department</label><select id="dept" onchange="onDeptChange()"></select></div>
+          <div><label>Program</label><select id="prog" onchange="onProgChange()"></select></div>
+          <div><label>Professor</label><select id="prof"></select></div>
+          <div><label>Section</label><select id="section"></select></div>
+          <div><label>Subject</label><select id="subject"></select></div>
+          <div><label>Type</label><select id="stype" onchange="onTypeChange()"><option>Lecture</option><option>Laboratory</option></select></div>
+          <div><label>Day</label><select id="day"><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option></select></div>
+          <div><label>Start Time</label><select id="start"></select></div>
+          <div><label>End Time</label><select id="end"></select></div>
+          <div><label>Building</label><select id="bldg" onchange="onBldgChange()"></select></div>
+          <div><label>Floor</label><select id="floor" onchange="onFloorChange()"></select></div>
+          <div><label>Room</label><select id="room"></select></div>
+          <div id="lab-floor-wrap" class="hidden"><label>Lab Floor (IK)</label><select id="lab-floor" onchange="onLabFloorChange()"></select></div>
+          <div id="lab-room-wrap" class="hidden"><label>Lab Room (IK)</label><select id="lab-room"></select></div>
+        </div>
+        <div class="actions">
+          <button onclick="addSchedule(false)">Add Schedule</button>
+          <button class="secondary" onclick="exportPdf()">Export Professor PDF</button>
+        </div>
+        <div id="form-err" class="error"></div>
+      </div>
+
+      <div class="card">
+        <h3>Schedules</h3>
+        <div class="grid" style="margin-bottom:14px;">
+          <div><label>Filter Day</label><select id="f-day" onchange="renderSchedules()"><option value="">All</option><option>Monday</option><option>Tuesday</option><option>Wednesday</option><option>Thursday</option><option>Friday</option><option>Saturday</option></select></div>
+          <div><label>Filter Professor</label><input id="f-prof" placeholder="All professors" oninput="renderSchedules()" /></div>
+          <div><label>Filter Section</label><input id="f-sec" placeholder="All sections" oninput="renderSchedules()" /></div>
+          <div><label>Filter Room</label><input id="f-room" placeholder="All rooms" oninput="renderSchedules()" /></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Day</th><th>Time</th><th>Program</th><th>Section</th><th>Subject</th><th>Type</th><th>Professor</th><th>Room</th><th></th></tr></thead>
+            <tbody id="sched-body"></tbody>
+          </table>
+        </div>
+      </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let currentUser = null, depts = [], rooms = [];
+    function fmtTime(mins) {
+      const h24 = Math.floor(mins / 60), m = mins % 60;
+      const suffix = h24 >= 12 ? 'PM' : 'AM';
+      const h12 = h24 % 12 || 12;
+      return `${h12}:${String(m).padStart(2, '0')}${suffix}`;
+    }
+    (function populateTimes() {
+      const opts = [];
+      for (let m = 420; m <= 1260; m += 30) opts.push(`<option value="${m}">${fmtTime(m)}</option>`);
+      document.getElementById('start').innerHTML = opts.join('');
+      document.getElementById('end').innerHTML = opts.join('');
+      document.getElementById('start').value = '420';
+      document.getElementById('end').value = '600';
+    })();
+    async function login() {
+      const res = await fetch('/api/login', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username: document.getElementById('login-user').value, password: document.getElementById('login-pass').value})
+      });
+      if (!res.ok) { document.getElementById('login-err').textContent = (await res.json()).detail; return; }
+      currentUser = (await res.json()).user;
+      const badge = document.getElementById('user-badge');
+      badge.textContent = `${currentUser.username} (${currentUser.role})`;
+      badge.classList.remove('hidden');
+      document.getElementById('login-card').classList.add('hidden');
+      document.getElementById('app-view').classList.remove('hidden');
+      const isMaster = currentUser.role === 'master_admin';
+      document.getElementById('admin1-tabs').classList.toggle('hidden', !isMaster);
+      switchTab(isMaster ? 'admin1' : 'admin2');
+      await loadDepts();
+      if (isMaster) await a1LoadUsers();
+    }
+    function switchTab(tab) {
+      document.getElementById('admin1-view').classList.toggle('hidden', tab !== 'admin1');
+      document.getElementById('admin2-view').classList.toggle('hidden', tab !== 'admin2');
+      document.getElementById('tab-admin1').classList.toggle('active', tab === 'admin1');
+      document.getElementById('tab-admin2').classList.toggle('active', tab === 'admin2');
+    }
+    async function a1LoadUsers() {
+      const users = await (await fetch('/api/users')).json();
+      document.getElementById('a1-users-body').innerHTML = users.map(u => `
+        <tr><td>${u.username}</td><td>${u.role}</td><td>${(u.assigned_departments||[]).join(', ') || 'All'}</td><td>${u.signatory_name || ''}</td></tr>`).join('');
+    }
+    async function a1AddDept() {
+      await fetch('/api/departments', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({code: document.getElementById('a1-dept-code').value, name: document.getElementById('a1-dept-name').value})});
+      await loadDepts();
+    }
+    async function a1AddProg() {
+      await fetch('/api/programs', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({department_code: document.getElementById('a1-dept-sel').value, name: document.getElementById('a1-prog-name').value})});
+      await loadDepts();
+    }
+    async function a1AddProf() {
+      await fetch('/api/professors', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({department_code: document.getElementById('a1-dept-sel').value, name: document.getElementById('a1-prof-name').value})});
+      await loadDepts();
+    }
+    async function a1AddRoom() {
+      await fetch('/api/rooms', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({building: document.getElementById('a1-bldg').value, floor: document.getElementById('a1-floor').value, room: document.getElementById('a1-room').value, allowed_department: document.getElementById('a1-room-dept').value})});
+      const allProgs = [...new Set(depts.flatMap(x => x.programs))];
+      const a1ProgSel = document.getElementById('a1-prog-sel');
+      if (a1ProgSel) a1ProgSel.innerHTML = allProgs.map(p => `<option>${p}</option>`).join('');
+      await onDeptChange();
+    }
+    async function onProgChange() {
+      const prog = document.getElementById('prog').value;
+      const [secs, subs] = await Promise.all([
+        fetch(`/api/sections?program=${encodeURIComponent(prog)}`).then(r => r.json()),
+        fetch(`/api/subjects?program=${encodeURIComponent(prog)}`).then(r => r.json()),
+      ]);
+      document.getElementById('section').innerHTML = secs.map(s => `<option>${s}</option>`).join('');
+      document.getElementById('subject').innerHTML = subs.map(s => `<option>${s}</option>`).join('');
+    }
+    async function a1AddUser() {
+      await fetch('/api/users', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({username: document.getElementById('a1-u-name').value, password: document.getElementById('a1-u-pass').value, role: document.getElementById('a1-u-role').value, assigned_departments: document.getElementById('a1-u-depts').value, signatory_name: document.getElementById('a1-u-sig').value, signatory_title: document.getElementById('a1-u-title').value})});
+      await a1LoadUsers();
+    }
+    async function a1AddSection() {
+      await fetch('/api/sections', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({program_name: document.getElementById('a1-prog-sel').value, name: document.getElementById('a1-sec-name').value})});
+      await onProgChange();
+    }
+    async function a1AddSubject() {
+      await fetch('/api/subjects', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({program_name: document.getElementById('a1-prog-sel').value, subject_code: document.getElementById('a1-sub-code').value, subject: document.getElementById('a1-sub-name').value})});
+      await onProgChange();
+    }
+    async function loadDepts() {
+      const assigned = currentUser.role === 'master_admin' ? '' : (currentUser.assigned_departments || []).join(',');
+      depts = await (await fetch(`/api/departments?assigned=${encodeURIComponent(assigned)}`)).json();
+      const sel = document.getElementById('dept');
+      sel.innerHTML = depts.map(d => `<option value="${d.code}">${d.code} — ${d.name}</option>`).join('');
+      const a1Sel = document.getElementById('a1-dept-sel');
+      if (a1Sel) a1Sel.innerHTML = sel.innerHTML;
+      if (currentUser.role !== 'master_admin' && depts.length <= 1) sel.disabled = true;
+      const allProgs = [...new Set(depts.flatMap(x => x.programs))];
+      const a1ProgSel = document.getElementById('a1-prog-sel');
+      if (a1ProgSel) a1ProgSel.innerHTML = allProgs.map(p => `<option>${p}</option>`).join('');
+      await onDeptChange();
+    }
+    async function onProgChange() {
+      const prog = document.getElementById('prog').value;
+      const [secs, subs] = await Promise.all([
+        fetch(`/api/sections?program=${encodeURIComponent(prog)}`).then(r => r.json()),
+        fetch(`/api/subjects?program=${encodeURIComponent(prog)}`).then(r => r.json()),
+      ]);
+      document.getElementById('section').innerHTML = secs.map(s => `<option>${s}</option>`).join('');
+      document.getElementById('subject').innerHTML = subs.map(s => `<option>${s}</option>`).join('');
+    }
+    async function onDeptChange() {
+      const code = document.getElementById('dept').value;
+      const d = depts.find(x => x.code === code) || {programs: [], professors: []};
+      const prevProf = document.getElementById('prof').value;
+      const progSel = document.getElementById('prog');
+      const uniqueProgs = [...new Set(d.programs)];
+      progSel.innerHTML = uniqueProgs.map(p => `<option>${p}</option>`).join('');
+      const sigTitle = (currentUser.signatory_title || '').toUpperCase();
+      const programAliases = {
+        'BSCPE': 'BS Computer Engineering',
+        'BSECE': 'BS Electronics Engineering',
+        'BSIT': 'BS Information Technology',
+      };
+      let matchedProg = '';
+      for (const [abbr, full] of Object.entries(programAliases)) {
+        if (sigTitle.includes(abbr) && uniqueProgs.includes(full)) {
+          matchedProg = full;
+          break;
+        }
+      }
+      if (!matchedProg) {
+        matchedProg = uniqueProgs.find(p => sigTitle.includes(p.toUpperCase())) || '';
+      }
+      if (currentUser.role === 'program_chair' && matchedProg) {
+        progSel.value = matchedProg;
+        progSel.disabled = true;
+      } else {
+        progSel.disabled = false;
+      }
+      document.getElementById('prof').innerHTML = [...new Set(d.professors)].map(p => `<option>${p}</option>`).join('');
+      if (document.getElementById('lock-prof')?.checked && prevProf) {
+        document.getElementById('prof').value = prevProf;
+      }
+      rooms = await (await fetch(`/api/rooms?department=${encodeURIComponent(code)}`)).json();
+      const bldgs = [...new Set(rooms.map(r => r.building))];
+      document.getElementById('bldg').innerHTML = bldgs.map(b => `<option>${b}</option>`).join('');
+      onBldgChange();
+      await onProgChange();
+      await loadSchedules();
+    }
+    function onBldgChange() {
+      const b = document.getElementById('bldg').value;
+      const floors = [...new Set(rooms.filter(r => r.building === b).map(r => r.floor))];
+      document.getElementById('floor').innerHTML = floors.map(f => `<option>${f}</option>`).join('');
+      onFloorChange();
+    }
+    function onFloorChange() {
+      const b = document.getElementById('bldg').value, f = document.getElementById('floor').value;
+      const rlist = rooms.filter(r => r.building === b && r.floor === f).map(r => r.room);
+      document.getElementById('room').innerHTML = rlist.map(r => `<option>${r}</option>`).join('');
+    }
+    function onTypeChange() {
+      const isLab = document.getElementById('stype').value === 'Laboratory';
+      document.getElementById('lab-floor-wrap').classList.toggle('hidden', !isLab);
+      document.getElementById('lab-room-wrap').classList.toggle('hidden', !isLab);
+      if (isLab) {
+        document.getElementById('bldg').value = 'IL';
+        document.getElementById('bldg').disabled = true;
+        onBldgChange();
+        const ikFloors = [...new Set(rooms.filter(r => r.building === 'IK').map(r => r.floor))];
+        document.getElementById('lab-floor').innerHTML = ikFloors.map(f => `<option>${f}</option>`).join('');
+        onLabFloorChange();
+      } else {
+        document.getElementById('bldg').disabled = false;
+      }
+    }
+    function onLabFloorChange() {
+      const f = document.getElementById('lab-floor').value;
+      const rlist = rooms.filter(r => r.building === 'IK' && r.floor === f).map(r => r.room);
+      document.getElementById('lab-room').innerHTML = rlist.map(r => `<option>${r}</option>`).join('');
+    }
+    async function forgotPassword() {
+      const username = prompt('Enter your username:', document.getElementById('login-user').value || '');
+      if (!username) return;
+      const recovery_answer = prompt('Enter your security recovery answer:');
+      if (!recovery_answer) return;
+      const new_password = prompt('Enter your new password:');
+      if (!new_password) return;
+      const res = await fetch('/api/recover', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({username, recovery_answer, new_password})
+      });
+      if (!res.ok) { alert((await res.json()).detail || 'Recovery failed'); return; }
+      alert('Password updated! You can now log in.');
+    }
+    let allSchedules = [];
+    async function loadSchedules() {
+      const code = document.getElementById('dept').value;
+      allSchedules = await (await fetch(`/api/schedules?department=${encodeURIComponent(code)}`)).json();
+      renderSchedules();
+    }
+    function renderSchedules() {
+      const fDay = document.getElementById('f-day')?.value || '';
+      const fProf = (document.getElementById('f-prof')?.value || '').trim().toLowerCase();
+      const fSec = (document.getElementById('f-sec')?.value || '').trim().toLowerCase();
+      const fRoom = (document.getElementById('f-room')?.value || '').trim().toLowerCase();
+      const rows = allSchedules.filter(r =>
+        (!fDay || r.day === fDay) &&
+        (!fProf || (r.professor || '').toLowerCase().includes(fProf)) &&
+        (!fSec || (r.section || '').toLowerCase().includes(fSec)) &&
+        (!fRoom || (r.room || '').toLowerCase().includes(fRoom))
+      );
+      document.getElementById('sched-body').innerHTML = rows.map(r => `
+        <tr>
+          <td><strong>${r.day}</strong></td>
+          <td>${fmtTime(r.start_minutes)} - ${fmtTime(r.end_minutes)}</td>
+          <td>${r.program}</td>
+          <td>${r.section || '—'}</td>
+          <td>${r.subject}</td>
+          <td><span class="badge ${r.subject_type === 'Laboratory' ? 'badge-lab' : 'badge-lec'}">${r.subject_type}</span></td>
+          <td>${r.professor}</td>
+          <td>${r.room}</td>
+          <td><button class="danger-btn" onclick="delSched(${r.id})">Delete</button></td>
+        </tr>`).join('');
+    }
+    async function addSchedule(force) {
+      document.getElementById('form-err').textContent = '';
+      const payload = {
+        department: document.getElementById('dept').value, program: document.getElementById('prog').value,
+        professor: document.getElementById('prof').value, section: document.getElementById('section').value,
+        subject: document.getElementById('subject').value, subject_type: document.getElementById('stype').value,
+        day: document.getElementById('day').value, start_minutes: +document.getElementById('start').value,
+        end_minutes: +document.getElementById('end').value, room_building: document.getElementById('bldg').value,
+        room_floor: document.getElementById('floor').value, room: document.getElementById('room').value,
+        lab_room_floor: document.getElementById('lab-floor').value, lab_room: document.getElementById('lab-room').value, force
+      };
+      const res = await fetch('/api/schedules', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)});
+      if (res.status === 422 && confirm((await res.json()).detail)) return addSchedule(true);
+      if (!res.ok) { document.getElementById('form-err').textContent = (await res.json()).detail; return; }
+      await loadSchedules();
+    }
+    async function delSched(id) { await fetch(`/api/schedules/${id}`, {method: 'DELETE'}); await loadSchedules(); }
+    function exportPdf() {
+      const defaultProf = document.getElementById('prof').value;
+      const prof = prompt('Enter professor name to export Teaching Load PDF:', defaultProf);
+      if (!prof || !prof.trim()) return;
+      const dept = document.getElementById('dept').value;
+      window.open(`/api/export/pdf?professor=${encodeURIComponent(prof.trim())}&department=${encodeURIComponent(dept)}&signatory_name=${encodeURIComponent(currentUser.signatory_name||'')}&signatory_title=${encodeURIComponent(currentUser.signatory_title||'')}`);
+    }
+  </script>
+</body>
+</html>

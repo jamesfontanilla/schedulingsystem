@@ -43,6 +43,7 @@ class Schedule:
     id: int | None = None
     room_building: str = ""
     room_floor: str = ""
+    section: str = ""
 
     @property
     def time_display(self) -> str:

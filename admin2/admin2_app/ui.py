@@ -52,8 +52,9 @@ COMPACT_SCHEDULE_COLUMNS = (
 class Admin2App:
     """Assign each part of a schedule entry and manage the schedule list."""
 
-    def __init__(self, root: tk.Tk) -> None:
+    def __init__(self, root: tk.Tk, current_user: dict[str, object] | None = None) -> None:
         self.root = root
+        self.current_user = current_user or {}
         self.database = Database()
         configured = self.database.get_setting("database_path")
         if configured:
@@ -82,6 +83,7 @@ class Admin2App:
             "time": tk.StringVar(), "room": tk.StringVar(),
             "room_building": tk.StringVar(), "room_floor": tk.StringVar(),
             "subject": tk.StringVar(), "subject_type": tk.StringVar(),
+            "section": tk.StringVar(),
         }
         self.time_start: int | None = None
         self.time_end: int | None = None
@@ -224,6 +226,7 @@ class Admin2App:
             ("SET ROOM", self.set_room),
             ("SET SUBJECT", self.set_subject),
             ("SET SUBJECT TYPE", self.set_subject_type),
+            ("SET SECTION", self.set_section),
         )):
             button = ttk.Button(
                 self.header_actions, text=label, style="Action.TButton", command=command,
@@ -231,6 +234,7 @@ class Admin2App:
             button.grid(row=0, column=column, sticky="ew", padx=2, pady=2)
             self.header_actions.columnconfigure(column, weight=1)
             self.set_buttons.append(button)
+        self._apply_user_department_scope()
 
         self.notice_container = ttk.Frame(self.outer, style="Card.TFrame", height=36)
         self.notice_container.pack(fill="x", pady=(0, 8))
@@ -507,6 +511,7 @@ class Admin2App:
             room=self.selected["room"].get(),
             room_building=self.selected["room_building"].get(),
             room_floor=self.selected["room_floor"].get(),
+            section=self.selected["section"].get(),
         )
 
     def _update_conflict_warning(self) -> None:
@@ -585,8 +590,27 @@ class Admin2App:
 
     # ------------------------------------------------------------------ setters
 
-    def set_department(self) -> None:
+    def _allowed_departments(self) -> list:
         departments = self.database.load_departments()
+        role = self.current_user.get("role", "master_admin")
+        assigned = self.current_user.get("assigned_departments") or []
+        if role != "master_admin" and assigned:
+            allowed = {str(d).strip().upper() for d in assigned}
+            return [d for d in departments if d.code.strip().upper() in allowed]
+        return departments
+
+    def _apply_user_department_scope(self) -> None:
+        role = self.current_user.get("role", "master_admin")
+        assigned = self.current_user.get("assigned_departments") or []
+        if role != "master_admin" and assigned:
+            allowed = self._allowed_departments()
+            if allowed:
+                self.selected["department"].set(allowed[0].code)
+            if len(allowed) <= 1 and self.set_buttons:
+                self.set_buttons[0].configure(state="disabled")
+
+    def set_department(self) -> None:
+        departments = self._allowed_departments()
         if not departments:
             self.show_notice("No departments yet — create them in Admin 1")
             return
@@ -656,28 +680,85 @@ class Admin2App:
         for detail in details:
             room_by_name.setdefault(detail.rsplit(" / ", 1)[-1], []).append(detail)
         rooms = []
-        for room in sorted(room_by_name):
-            rooms.extend(
-                [room] if len(room_by_name[room]) == 1 else room_by_name[room]
-            )
-        room_locations = {
-            room: detail for room, values in room_by_name.items()
-            if len(values) == 1 for detail in values
-        }
-        room_locations.update({detail: detail for detail in details})
-        if not rooms:
-            self.show_notice("No rooms available — create them in Admin 1")
+        records = self.database.load_room_records(
+            department=self.selected["department"].get()
+        )
+        if not records:
+            self.show_notice("No rooms available for this department — create them in Admin 1")
             return
 
-        def on_set(option: str) -> None:
-            detail = room_locations[option]
-            building, floor, room = detail.split(" / ", 2)
-            self.selected["room"].set(room)
-            self.selected["room_building"].set(building)
-            self.selected["room_floor"].set(floor)
-            self._after_selection(f"Room set to {option}")
+        dialog, frame = self._modal("Set room", "420x320")
+        ttk.Label(frame, text="Set room", font=("Segoe UI", 16, "bold")).pack(anchor="w")
 
-        self._choice_modal("Set room", rooms, on_set)
+        buildings = sorted({r["building"] for r in records})
+        b_var = tk.StringVar(value=self.selected["room_building"].get() or buildings[0])
+        if b_var.get() not in buildings:
+            b_var.set(buildings[0])
+        f_var = tk.StringVar(value=self.selected["room_floor"].get())
+        r_var = tk.StringVar(value=self.selected["room"].get())
+
+        ttk.Label(frame, text="Building").pack(anchor="w", pady=(10, 2))
+        b_combo = ttk.Combobox(frame, textvariable=b_var, values=buildings, state="readonly")
+        b_combo.pack(fill="x")
+
+        ttk.Label(frame, text="Floor").pack(anchor="w", pady=(10, 2))
+        f_combo = ttk.Combobox(frame, textvariable=f_var, state="readonly")
+        f_combo.pack(fill="x")
+
+        ttk.Label(frame, text="Room").pack(anchor="w", pady=(10, 2))
+        r_combo = ttk.Combobox(frame, textvariable=r_var, state="readonly")
+        r_combo.pack(fill="x")
+
+        def refresh_rooms(*_: object) -> None:
+            matching_rooms = sorted({
+                r["room"] for r in records
+                if r["building"] == b_var.get() and r["floor"] == f_var.get()
+            })
+            r_combo.configure(values=matching_rooms)
+            if r_var.get() not in matching_rooms:
+                r_var.set(matching_rooms[0] if matching_rooms else "")
+
+        def refresh_floors(*_: object) -> None:
+            matching_floors = sorted({
+                r["floor"] for r in records if r["building"] == b_var.get()
+            })
+            f_combo.configure(values=matching_floors)
+            if f_var.get() not in matching_floors:
+                f_var.set(matching_floors[0] if matching_floors else "")
+            refresh_rooms()
+
+        b_combo.bind("<<ComboboxSelected>>", refresh_floors)
+        f_combo.bind("<<ComboboxSelected>>", refresh_rooms)
+        refresh_floors()
+
+        def apply_room() -> None:
+            if not r_var.get():
+                return
+            self.selected["room_building"].set(b_var.get())
+            self.selected["room_floor"].set(f_var.get())
+            self.selected["room"].set(r_var.get())
+            dialog.destroy()
+            self._after_selection(
+                f"Room set to {b_var.get()} / {f_var.get()} / {r_var.get()}"
+            )
+
+        ttk.Button(frame, text="Apply", style="Primary.TButton", command=apply_room).pack(
+            anchor="e", pady=(16, 0)
+        )
+        return
+
+    def set_section(self) -> None:
+        from tkinter import simpledialog
+        value = simpledialog.askstring(
+            "Set section",
+            "Enter section (e.g. A, B, 1A):",
+            initialvalue=self.selected["section"].get(),
+            parent=self.root,
+        )
+        if value is None:
+            return
+        self.selected["section"].set(value.strip())
+        self._after_selection(f"Section set to {value.strip() or '(none)'}")
 
     def set_subject_type(self) -> None:
         def on_set(option: str) -> None:
@@ -819,12 +900,40 @@ class Admin2App:
 
     # ------------------------------------------------------------------ add / list
 
+    def _professor_total_hours(self, professor: str, semester: str = "") -> float:
+        total_minutes = sum(
+            s.end_minutes - s.start_minutes
+            for s in self.database.load_schedules()
+            if s.professor.strip().lower() == professor.strip().lower()
+            and (not semester or s.semester == semester)
+        )
+        return total_minutes / 60.0
+
     def add_to_schedule(self) -> None:
         candidate = self._candidate_schedule()
         if candidate is None:
             self.show_notice("Set all schedule fields before adding")
             self.log("Add blocked: preview entry incomplete")
             return
+        duration_hours = (candidate.end_minutes - candidate.start_minutes) / 60.0
+        if duration_hours > 3.0:
+            if not messagebox.askyesno(
+                "Duration warning",
+                f"This class is {duration_hours:.1f} hours long (exceeds standard 3.0 hours).\n\n"
+                "Do you want to continue?",
+                parent=self.root,
+            ):
+                return
+        current_load = self._professor_total_hours(candidate.professor, candidate.semester)
+        if current_load + duration_hours > 30.0:
+            if not messagebox.askyesno(
+                "Professor load warning",
+                f"{candidate.professor} currently has {current_load:.1f} hrs; "
+                f"adding {duration_hours:.1f} hrs brings total to {current_load + duration_hours:.1f} hrs "
+                "(exceeds 30.0 hrs allowable load).\n\nContinue anyway?",
+                parent=self.root,
+            ):
+                return
         conflicts = self.database.conflicting_schedules(candidate)
         if conflicts:
             details = "\n".join(
@@ -1295,8 +1404,18 @@ class Admin2App:
         if not path:
             return
         try:
-            export_professor_pdf(Path(path), schedules, professor_name,
-                                 department=department)
+            sig_name = str(self.current_user.get("signatory_name", "")).strip()
+            sig_title = str(self.current_user.get("signatory_title", "")).strip()
+            signatories = [(sig_name, sig_title)] if sig_name else None
+            semester = next((s.semester for s in schedules if s.semester), "")
+            export_professor_pdf(
+                Path(path),
+                schedules,
+                professor_name,
+                department=department,
+                semester=semester,
+                signatories=signatories,
+            )
         except (OSError, FPDFException) as error:
             self.show_notice(f"Could not export: {error}")
             return

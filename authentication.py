@@ -176,12 +176,63 @@ def _load_credential(path: Path) -> dict[str, object]:
     return payload
 
 
-def require_login(root: tk.Tk, application: str) -> bool:
+LAST_AUTHENTICATED_USER: dict[str, object] | None = None
+
+
+def require_login(root: tk.Tk, application: str, db: object | None = None) -> bool:
     """Block startup until an administrator logs in or creates first-run credentials."""
+    global LAST_AUTHENTICATED_USER
+    LAST_AUTHENTICATED_USER = None
     _validate_application(application)
     stored_path = credential_path(application)
     setup_required = not stored_path.exists()
+    def forgot_password() -> None:
+        if db is None or not hasattr(db, "get_user") or not hasattr(db, "reset_password_with_recovery"):
+            messagebox.showinfo(
+                "Password Recovery",
+                "Contact your Master Admin to reset your password.",
+                parent=dialog,
+            )
+            return
+        from tkinter import simpledialog
+        uname = username.get().strip() or simpledialog.askstring(
+            "Password Recovery", "Enter your username:", parent=dialog
+        )
+        if not uname:
+            return
+        user = db.get_user(uname)
+        if not user or not user.get("recovery_question"):
+            messagebox.showerror(
+                "Password Recovery",
+                "No recovery question is configured for this account. Contact your Master Admin.",
+                parent=dialog,
+            )
+            return
+        answer = simpledialog.askstring(
+            "Password Recovery",
+            f"Security Question:\n{user['recovery_question']}",
+            parent=dialog,
+        )
+        if not answer:
+            return
+        new_pw = simpledialog.askstring(
+            "Password Recovery", "Enter new password:", show="*", parent=dialog
+        )
+        if not new_pw:
+            return
+        if db.reset_password_with_recovery(uname, answer, new_pw):
+            messagebox.showinfo("Password Recovery", "Password updated. You can now log in.", parent=dialog)
+        else:
+            messagebox.showerror("Password Recovery", "Incorrect recovery answer.", parent=dialog)
+
     if not setup_required:
+        tk.Button(
+            button_row,
+            text="Forgot Password?",
+            command=forgot_password,
+            relief="flat",
+            cursor="hand2",
+        ).pack(side="left", padx=(0, 8))
         try:
             verify_credential(application, application, "", stored_path)
         except CredentialError as error:
@@ -339,6 +390,22 @@ def require_login(root: tk.Tk, application: str) -> bool:
         remaining = limiter.remaining_seconds()
         if remaining:
             status.set(f"Too many failed attempts. Try again in {remaining} seconds.")
+            return
+        if db is not None and hasattr(db, "verify_user") and hasattr(db, "list_users") and db.list_users():
+            user = db.verify_user(username.get(), password.get())
+            if user is not None:
+                global LAST_AUTHENTICATED_USER
+                LAST_AUTHENTICATED_USER = user
+                result["authenticated"] = True
+                close_dialog()
+                return
+            password.set("")
+            remaining = limiter.record_failure()
+            if remaining:
+                refresh_lockout()
+            else:
+                status.set("Invalid username or password.")
+                password_entry.focus_set()
             return
         try:
             authenticated = verify_credential(

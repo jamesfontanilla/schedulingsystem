@@ -89,6 +89,7 @@ class Database:
                 program TEXT NOT NULL,
                 year TEXT NOT NULL DEFAULT '',
                 semester TEXT NOT NULL DEFAULT '',
+                section TEXT NOT NULL DEFAULT '',
                 subject TEXT NOT NULL,
                 subject_type TEXT NOT NULL,
                 professor TEXT NOT NULL,
@@ -99,6 +100,18 @@ class Database:
                 start_minutes INTEGER NOT NULL,
                 end_minutes INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL DEFAULT '',
+                role TEXT NOT NULL DEFAULT 'program_chair',
+                assigned_departments TEXT NOT NULL DEFAULT '',
+                signatory_name TEXT NOT NULL DEFAULT '',
+                signatory_title TEXT NOT NULL DEFAULT '',
+                recovery_question TEXT NOT NULL DEFAULT '',
+                recovery_answer_hash TEXT NOT NULL DEFAULT ''
+            );
             CREATE INDEX IF NOT EXISTS idx_schedules_day_time ON schedules(day, start_minutes, end_minutes);
             CREATE INDEX IF NOT EXISTS idx_schedules_prof_dept_day ON schedules(professor, department, day);
             CREATE INDEX IF NOT EXISTS idx_schedules_section ON schedules(program, department, year, semester);
@@ -108,6 +121,22 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_rooms_building_floor ON rooms(building, floor);
             """
         )
+        room_columns = {
+            row["name"]
+            for row in self.connection.execute("PRAGMA table_info(rooms)").fetchall()
+        }
+        if "allowed_department" not in room_columns:
+            self.connection.execute(
+                "ALTER TABLE rooms ADD COLUMN allowed_department TEXT NOT NULL DEFAULT ''"
+            )
+        schedule_columns = {
+            row["name"]
+            for row in self.connection.execute("PRAGMA table_info(schedules)").fetchall()
+        }
+        if "section" not in schedule_columns:
+            self.connection.execute(
+                "ALTER TABLE schedules ADD COLUMN section TEXT NOT NULL DEFAULT ''"
+            )
         columns = {
             row["name"]
             for row in self.connection.execute("PRAGMA table_info(curricula)").fetchall()
@@ -116,6 +145,14 @@ class Database:
             self.connection.execute("ALTER TABLE curricula ADD COLUMN subject_code TEXT")
         if "subject_name" not in columns:
             self.connection.execute("ALTER TABLE curricula ADD COLUMN subject_name TEXT")
+        room_columns = {
+            row["name"]
+            for row in self.connection.execute("PRAGMA table_info(rooms)").fetchall()
+        }
+        if "allowed_department" not in room_columns:
+            self.connection.execute(
+                "ALTER TABLE rooms ADD COLUMN allowed_department TEXT NOT NULL DEFAULT ''"
+            )
         schedule_columns = {
             row["name"]
             for row in self.connection.execute("PRAGMA table_info(schedules)").fetchall()
@@ -744,8 +781,12 @@ class Database:
             return False
         same_professor = first.professor.strip().lower() == second.professor.strip().lower()
         same_section = (
-            first.department, first.program, first.year, first.semester
-        ) == (second.department, second.program, second.year, second.semester)
+            first.department, first.program, first.year, first.semester,
+            first.section.strip().lower(),
+        ) == (
+            second.department, second.program, second.year, second.semester,
+            second.section.strip().lower(),
+        )
         same_room = False
         if bool(first.room.strip()) and first.room.strip().lower() == second.room.strip().lower():
             b1 = first.room_building.strip().lower()
@@ -766,14 +807,14 @@ class Database:
         query = """
             SELECT department, program, subject, subject_type, professor, day,
                    start_minutes, end_minutes, year, semester, room, id,
-                   room_building, room_floor
+                   room_building, room_floor, section
             FROM schedules
             WHERE day = ?
               AND start_minutes < ?
               AND end_minutes > ?
               AND (
                   lower(trim(professor)) = ?
-                  OR (department = ? AND program = ? AND year = ? AND semester = ?)
+                  OR (department = ? AND program = ? AND year = ? AND semester = ? AND lower(trim(section)) = ?)
                   OR (? != '' AND lower(trim(room)) = ?)
               )
         """
@@ -786,6 +827,7 @@ class Database:
             schedule.program,
             schedule.year,
             schedule.semester,
+            schedule.section.strip().lower(),
             room_pattern,
             room_pattern,
         ]
@@ -811,13 +853,14 @@ class Database:
             self.connection.execute(
                 """
                 UPDATE schedules
-                SET department = ?, program = ?, year = ?, semester = ?,
+                SET department = ?, program = ?, year = ?, semester = ?, section = ?,
                     subject = ?, subject_type = ?, professor = ?, room = ?,
                     room_building = ?, room_floor = ?,
                     day = ?, start_minutes = ?, end_minutes = ?
                 WHERE id = ?
                 """,
                 (schedule.department, schedule.program, schedule.year, schedule.semester,
+                 schedule.section,
                  schedule.subject, schedule.subject_type, schedule.professor,
                  schedule.room, schedule.room_building, schedule.room_floor,
                  schedule.day, schedule.start_minutes,
@@ -883,11 +926,12 @@ class Database:
                 cursor = self.connection.execute(
                     """
                     INSERT INTO schedules
-                        (department, program, year, semester, subject, subject_type,
+                        (department, program, year, semester, section, subject, subject_type,
                          professor, room, room_building, room_floor, day, start_minutes, end_minutes)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (schedule.department, schedule.program, schedule.year, schedule.semester,
+                     schedule.section,
                      schedule.subject, schedule.subject_type, schedule.professor,
                      schedule.room, schedule.room_building, schedule.room_floor,
                      schedule.day, schedule.start_minutes, schedule.end_minutes),
@@ -915,7 +959,7 @@ class Database:
             """
             SELECT department, program, subject, subject_type, professor, day,
                    start_minutes, end_minutes, year, semester, room, id,
-                   room_building, room_floor
+                   room_building, room_floor, section
             FROM schedules
             ORDER BY CASE day
                 WHEN 'Monday' THEN 1 WHEN 'Tuesday' THEN 2 WHEN 'Wednesday' THEN 3
@@ -930,11 +974,33 @@ class Database:
                     "department": r[0], "program": r[1], "subject": r[2], "subject_type": r[3],
                     "professor": r[4], "day": r[5], "start_minutes": r[6], "end_minutes": r[7],
                     "year": r[8], "semester": r[9], "room": r[10], "id": r[11],
-                    "room_building": r[12], "room_floor": r[13],
+                    "room_building": r[12], "room_floor": r[13], "section": r[14],
                 }
                 for r in rows
             ]
         return [Schedule(*r) for r in rows]
+
+    def load_room_records(self, department: str = "") -> list[dict[str, str]]:
+        rows = self.connection.execute(
+            """
+            SELECT building, floor, room, COALESCE(allowed_department, '') AS allowed_department
+            FROM rooms
+            ORDER BY building, floor, room
+            """
+        ).fetchall()
+        dept_upper = department.strip().upper()
+        result: list[dict[str, str]] = []
+        for row in rows:
+            allowed = str(row["allowed_department"]).strip().upper()
+            if allowed and dept_upper and allowed != dept_upper:
+                continue
+            result.append({
+                "building": str(row["building"]),
+                "floor": str(row["floor"]),
+                "room": str(row["room"]),
+                "allowed_department": str(row["allowed_department"]),
+            })
+        return result
 
     def load_all_rooms(self) -> list[str]:
         rows = self.connection.execute(
@@ -947,6 +1013,157 @@ class Database:
             "SELECT building, floor, room FROM rooms ORDER BY building, floor, room"
         ).fetchall()
         return [f"{row['building']} / {row['floor']} / {row['room']}" for row in rows]
+
+    @staticmethod
+    def _hash_secret(secret: str, salt: str) -> str:
+        import hashlib
+        return hashlib.sha256(f"{salt}:{secret}".encode("utf-8")).hexdigest()
+
+    def create_user(
+        self,
+        username: str,
+        password: str,
+        role: str = "program_chair",
+        assigned_departments: list[str] | str = "",
+        signatory_name: str = "",
+        signatory_title: str = "",
+        recovery_question: str = "",
+        recovery_answer: str = "",
+    ) -> None:
+        import secrets
+        clean_user = username.strip()
+        if not clean_user:
+            raise ValueError("Username cannot be empty")
+        if not password:
+            raise ValueError("Password cannot be empty")
+        if role not in {"master_admin", "program_chair", "staff"}:
+            raise ValueError("Invalid role")
+        depts = (
+            ",".join(d.strip() for d in assigned_departments if d.strip())
+            if isinstance(assigned_departments, list)
+            else str(assigned_departments).strip()
+        )
+        salt = secrets.token_hex(16)
+        pw_hash = self._hash_secret(password, salt)
+        rec_hash = (
+            self._hash_secret(recovery_answer.strip().lower(), salt)
+            if recovery_answer.strip()
+            else ""
+        )
+        with self.connection:
+            self.connection.execute(
+                """
+                INSERT INTO users (
+                    username, password_hash, salt, role, assigned_departments,
+                    signatory_name, signatory_title, recovery_question, recovery_answer_hash
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (clean_user, pw_hash, salt, role, depts,
+                 signatory_name.strip(), signatory_title.strip(),
+                 recovery_question.strip(), rec_hash),
+            )
+
+    def get_user(self, username: str) -> dict[str, object] | None:
+        row = self.connection.execute(
+            """
+            SELECT id, username, role, assigned_departments,
+                   signatory_name, signatory_title, recovery_question
+            FROM users
+            WHERE lower(trim(username)) = lower(trim(?))
+            """,
+            (username,),
+        ).fetchone()
+        if row is None:
+            return None
+        depts = [d.strip() for d in row["assigned_departments"].split(",") if d.strip()]
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "role": row["role"],
+            "assigned_departments": depts,
+            "signatory_name": row["signatory_name"],
+            "signatory_title": row["signatory_title"],
+            "recovery_question": row["recovery_question"],
+        }
+
+    def verify_user(self, username: str, password: str) -> dict[str, object] | None:
+        import hmac
+        row = self.connection.execute(
+            """
+            SELECT id, username, password_hash, salt, role, assigned_departments,
+                   signatory_name, signatory_title, recovery_question
+            FROM users
+            WHERE lower(trim(username)) = lower(trim(?))
+            """,
+            (username,),
+        ).fetchone()
+        if row is None:
+            return None
+        candidate = self._hash_secret(password, row["salt"])
+        if not hmac.compare_digest(candidate, row["password_hash"]):
+            return None
+        depts = [d.strip() for d in row["assigned_departments"].split(",") if d.strip()]
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "role": row["role"],
+            "assigned_departments": depts,
+            "signatory_name": row["signatory_name"],
+            "signatory_title": row["signatory_title"],
+            "recovery_question": row["recovery_question"],
+        }
+
+    def reset_password_with_recovery(
+        self, username: str, recovery_answer: str, new_password: str
+    ) -> bool:
+        import hmac, secrets
+        if not new_password:
+            raise ValueError("New password cannot be empty")
+        row = self.connection.execute(
+            """
+            SELECT id, salt, recovery_answer_hash
+            FROM users
+            WHERE lower(trim(username)) = lower(trim(?))
+            """,
+            (username,),
+        ).fetchone()
+        if row is None or not row["recovery_answer_hash"]:
+            return False
+        candidate = self._hash_secret(recovery_answer.strip().lower(), row["salt"])
+        if not hmac.compare_digest(candidate, row["recovery_answer_hash"]):
+            return False
+        new_salt = secrets.token_hex(16)
+        new_hash = self._hash_secret(new_password, new_salt)
+        with self.connection:
+            self.connection.execute(
+                "UPDATE users SET password_hash = ?, salt = ? WHERE id = ?",
+                (new_hash, new_salt, row["id"]),
+            )
+        return True
+
+    def list_users(self) -> list[dict[str, object]]:
+        rows = self.connection.execute(
+            """
+            SELECT id, username, role, assigned_departments,
+                   signatory_name, signatory_title
+            FROM users
+            ORDER BY username
+            """
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "username": r["username"],
+                "role": r["role"],
+                "assigned_departments": [
+                    d.strip() for d in r["assigned_departments"].split(",") if d.strip()
+                ],
+                "signatory_name": r["signatory_name"],
+                "signatory_title": r["signatory_title"],
+            }
+            for r in rows
+        ]
 
     def delete_schedule(self, schedule_id: int) -> None:
         with self.connection:
